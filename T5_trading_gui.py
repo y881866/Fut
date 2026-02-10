@@ -421,9 +421,12 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             ax_kline.set_title(title, fontsize=11, color=color, loc='left', pad=8, fontweight='bold')
             
             # 圖例
-            ax_kline.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=7)
-            ax_vol.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',   edgecolor='#444444', labelcolor='white', framealpha=0.8)
-            ax_macd.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',  edgecolor='#444444', labelcolor='white', framealpha=0.8)
+            if ax_kline.get_legend_handles_labels()[1]:  # 有標籤
+                ax_kline.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=6)
+            if ax_vol.get_legend_handles_labels()[1]:
+                ax_vol.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',   edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=2)
+            if ax_macd.get_legend_handles_labels()[1]:
+                ax_macd.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',  edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=2)
             
             # Y 軸標籤
             ax_vol.set_ylabel('Vol', fontsize=8, color=self.COLOR_TEXT)

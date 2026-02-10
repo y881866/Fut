@@ -35,7 +35,8 @@ cd /home/yar/Python/Fut
 git add -A
 git commit -m "$(date +%Y-%m-%d) 工作備份"
 每週備份到 USB：
-bashcp -r /home/yar/Python/Fut /media/yar/yar_USB/Fut_Backup_$(date +%Y%m%d)
+bash
+cp -r /home/yar/Python/Fut /media/yar/yar_USB/Fut_Backup_$(date +%Y%m%d)
 ```
 
 ### 永遠記住：

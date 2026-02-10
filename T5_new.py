@@ -1,4 +1,97 @@
- self.Layout()
+# 名稱:         T5_trading_gui.py
+# 功能:         交易系統監控GUI - 左面板(訊息) + 右面板(專業K線圖)
+# 版本:         _03:2026/02/04 (改進：台灣色系、MACD、OR區間、進出場標記)
+# 布局:         左面板 1/4 (T0~T4訊息) | 右面板 3/4 (K線+成交量+MACD)
+# --------------------------------------------------------------------------#
+import wx
+import datetime
+import queue
+import time
+import logging
+import threading
+import numpy as np
+import pandas as pd
+import os
+import platform
+import Class_utils as utils
+from config_display import DISPLAY_CONFIG, SECTION_TITLES
+# matplotlib 相關
+import matplotlib
+matplotlib.use('WXAgg')
+from matplotlib.backends.backend_wxagg import FigureCanvasWxAgg as FigureCanvas
+from matplotlib.figure import Figure
+import matplotlib.pyplot as plt
+logging.getLogger('matplotlib').setLevel(logging.WARNING)
+
+# --------------------------------------------------------------------------#
+class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布局
+    FIXED_KLINE_COUNT = 300     # 固定顯示的 K 線數量
+    # 顏色定義（台灣習慣：上漲紅、下跌綠）
+    COLOR_UP   = '#FF3333'      # 上漲紅色
+    COLOR_DOWN = '#00DD00'      # 下跌綠色
+    COLOR_MA5  = '#FFFF00'      # MA5 黃色
+    COLOR_MA10 = '#FF8800'      # MA10 橙色
+    COLOR_MA20 = '#00FFFF'      # MA20 青色
+    COLOR_VOL  = '#00FFFF'      # 成交量 青色
+    COLOR_VOL_MA5   = '#FFFF00' # 均量5 黃色
+    COLOR_VOL_MA10  = '#FF8800' # 均量10 橙色
+    COLOR_MACD_DIF  = '#FFFF00' # DIF 黃色
+    COLOR_MACD_DEA  = '#00FFFF' # DEA 青色
+    COLOR_MACD_POS  = '#FF3333' # MACD柱正 紅色
+    COLOR_MACD_NEG  = '#00DD00' # MACD柱負 綠色
+    COLOR_OR_LINE   = '#FF00FF' # OR區間線 紫色
+    COLOR_STOP_LOSS = '#FF0000' # 停損線 紅色
+    COLOR_BG   = '#141420'       # 背景色
+    COLOR_GRID = '#333333'     # 網格色
+    COLOR_TEXT = '#AAAAAA'     # 文字色
+    # 交易標記存儲
+    trade_markers = []  # [(index, price, type='buy'/'sell'), ...]
+    or_range = None     # (or_high, or_low) OR區間
+    stop_loss_price = None  # 停損價
+    current_position = 0    # 當前持倉 (1=多, -1=空, 0=無)
+    
+    def __init__(self, parent, title, auto_close_seconds):
+        screen_width, screen_height = wx.DisplaySize()
+        window_width = int(screen_width * 0.95)
+        window_height = int(screen_height * 0.9)
+        style = wx.DEFAULT_FRAME_STYLE | wx.MAXIMIZE_BOX | wx.RESIZE_BORDER
+        super(TradingGUI, self).__init__(parent, title=title, size=(window_width, window_height), style=style)
+        self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.logger = logging.getLogger('GUIproc')
+        self.setup_matplotlib_chinese()  # 安裝中文字型
+        self.field_displays = {}
+        self.last_kline_count = 0
+        self.figure = None
+        self.canvas = None
+        self.chart_panel = None
+        self.init_ui()
+        self.setup_timers(auto_close_seconds)
+        self.Show()
+    # --------------------------------------------------------------------------#
+    def init_ui(self):
+        """初始化UI - 左右面板布局"""
+        main_panel = wx.Panel(self)
+        main_sizer = wx.BoxSizer(wx.VERTICAL)
+        
+        top_panel = self.create_top_panel(main_panel)
+        main_sizer.Add(top_panel, 0, wx.EXPAND | wx.ALL, 5)
+        
+        line = wx.StaticLine(main_panel, style=wx.LI_HORIZONTAL)
+        main_sizer.Add(line, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
+        
+        content_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        left_panel = self.create_left_panel(main_panel)
+        content_sizer.Add(left_panel, 1, wx.EXPAND | wx.ALL, 5)
+        
+        vline = wx.StaticLine(main_panel, style=wx.LI_VERTICAL)
+        content_sizer.Add(vline, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 10)
+        
+        right_panel = self.create_right_panel(main_panel)
+        content_sizer.Add(right_panel, 3, wx.EXPAND | wx.ALL, 5)
+        
+        main_sizer.Add(content_sizer, 1, wx.EXPAND)
+        main_panel.SetSizer(main_sizer)
+        self.Layout()
         
         self.status_bar = self.CreateStatusBar()
         self.status_bar.SetStatusText("系統運行中 | K線圖每5秒更新")
@@ -189,7 +282,7 @@
         chart_title = wx.StaticText(right_panel, label="📈 K線圖 + MACD")
         chart_title.SetFont(wx.Font(12, wx.DEFAULT, wx.NORMAL, wx.BOLD))
         chart_title.SetForegroundColour(wx.WHITE)
-        right_sizer.Add(chart_title, 0, wx.ALL, )
+        right_sizer.Add(chart_title, 0, wx.ALL, 5)
         
         self.chart_panel = wx.Panel(right_panel)
         self.chart_panel.SetBackgroundColour(wx.Colour(20, 20, 30))
@@ -258,12 +351,12 @@
             # - 時間標籤區:  0.00~0.19 (高度 0.19)
             # - MACD:      0.20~0.34 (高度 0.14)
             # - 成交量:     0.35~0.49 (高度 0.14)
-            # - K線:        0.50~0.95 (高度 0.45)
-            # - 頂部標題:    0.96~1.00 (高度 0.04)
+            # - K線:        0.50~0.94 (高度 0.44)
+            # - 頂部標題:    0.95~1.00 (高度 0.05)
 
             ax_macd  = self.figure.add_axes([0.04, 0.20, 0.92, 0.14])  # MACD            
             ax_vol   = self.figure.add_axes([0.04, 0.35, 0.92, 0.14])  # 成交量            
-            ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.45])  # K線
+            ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.44])  # K線
 
             #ax_kline = self.figure.add_axes([0.04, 0.55, 0.92, 0.40])    # K線   (40%)
             #ax_vol   = self.figure.add_axes([0.04, 0.40, 0.92, 0.14])    # 成交量 (14%)
@@ -673,8 +766,7 @@ if __name__ == "__main__":
     gui.add_trade_marker(50, 20000, 'buy')
     gui.add_trade_marker(100, 20030, 'sell')
     
-    app.MainLoop()
-# 名稱:         T5_trading_gui.py
+    app.MainLoop()# 名稱:         T5_trading_gui.py
 # 功能:         交易系統監控GUI - 左面板(訊息) + 右面板(專業K線圖)
 # 版本:         _03:2026/02/04 (改進：台灣色系、MACD、OR區間、進出場標記)
 # 布局:         左面板 1/4 (T0~T4訊息) | 右面板 3/4 (K線+成交量+MACD)
@@ -1025,16 +1117,18 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             self.figure.clear()
             # 面板高度分配（從下到上）：
             # - 時間標籤區:  0.00~0.19 (高度 0.19)
-            # - MACD:      0.20~0.34 (高度 0.14)
+            # - MACD:       0.20~0.34 (高度 0.14)
             # - 成交量:     0.35~0.49 (高度 0.14)
-            # - K線:        0.50~0.95 (高度 0.45)
-            # - 頂部標題:    0.96~1.00 (高度 0.04)
+            # - K線:        0.50~0.94 (高度 0.44)
+            # - 頂部標題:    0.95~1.00 (高度 0.05)
 
             ax_macd  = self.figure.add_axes([0.04, 0.20, 0.92, 0.14])  # MACD            
             ax_vol   = self.figure.add_axes([0.04, 0.35, 0.92, 0.14])  # 成交量            
-            ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.45])  # K線
+            ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.44])  # K線
 
-
+            #ax_kline = self.figure.add_axes([0.04, 0.55, 0.92, 0.40])    # K線   (40%)
+            #ax_vol   = self.figure.add_axes([0.04, 0.40, 0.92, 0.14])    # 成交量 (14%)
+            #ax_macd  = self.figure.add_axes([0.04, 0.25, 0.92, 0.14])    # MACD  (14%)
 
 
             for ax in [ax_kline, ax_vol, ax_macd]:
@@ -1440,4 +1534,4 @@ if __name__ == "__main__":
     gui.add_trade_marker(50, 20000, 'buy')
     gui.add_trade_marker(100, 20030, 'sell')
     
-    app.MainLoop()
+

@@ -802,7 +802,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
     else:
         avg_price = total_entry_price / trade_count_today if trade_count_today > 0 else 0
         pnl_ntd = orb.calc_pnl_ntd(daily_pnl_points, trade_count_today, avg_price)
-        msg0 = f"🛑T4 線程結束 | {trade_count_today}筆 | {daily_pnl_points:.1f}點 | {pnl_ntd:.0f} NTD"
+        msg0 = f"🛑 T4線程結束 | {trade_count_today}筆 | {daily_pnl_points:.1f}點 | {pnl_ntd:.0f} NTD"
     
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T4_msg1", msg0, {"color": "red" if utils.global_state.emergency_flag else "gray"})

@@ -18,17 +18,14 @@ import queue
 import datetime
 import Class_utils as utils
 
-def T2_execute_signal(spfapi, global_params):
-    """T2: 收信號 → 執行下單（精簡版）"""
-    
-    # --- 初始化 -----------------------------------------------------------#
+def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單（精簡版）    
+    # 初始化 
     logger = logging.getLogger('T2_PROC')
     t2_params = global_params.t2
     CONTRACT_CODE = spfapi.code
     TRADE_HAND = t2_params.min_trade_volume
     REQUIRED_MARGIN = 100000 * TRADE_HAND
-    
-    # --- 輔助函數 ---------------------------------------------------------#
+    # 輔助函數 ---------------------------------------------------------#
     def update_gui(msg, color="green"):
         utils.global_state.update_specific_field("T2_msg", msg, {"color": color})
     
@@ -39,10 +36,8 @@ def T2_execute_signal(spfapi, global_params):
         with utils.global_state.g_position_lock:
             return utils.global_state.g_position
     
-    def check_margin():
-        """檢查保證金（僅實盤）"""
-        if spfapi.simu:
-            return True
+    def check_margin():                             # 檢查保證金（僅實盤）
+        if spfapi.simu:   return True
         account = spfapi.get_account()
         if not account:
             utils.output_msg_log("無法查詢帳戶", logger, logging.ERROR)
@@ -101,23 +96,20 @@ def T2_execute_signal(spfapi, global_params):
                 utils.output_msg_log(f"[實盤] 下單失敗 | {action} @ {price:.0f}", logger, logging.ERROR)
                 return False
 
-    def process_signal(signal):
-        """處理信號"""
+    def process_signal(signal,mmm):                 # 處理信號
         action = signal.get("action")
-        price = signal.get("price", 0)
+        price  = signal.get("price", 0)
         reason = signal.get("reason", "")
-        
+        t_str  = (signal.get("timestamp", 0)/1000).strftime("%H:%M:%S")
         # 檢查緊急標記
         if utils.global_state.emergency_flag:
             utils.output_msg_log("緊急標記啟動中，跳過信號", logger, logging.WARNING)
             return False
-        
         if not action or price <= 0:
             utils.output_msg_log(f"信號格式錯誤: {signal}", logger, logging.ERROR)
             return False
-        
+        # 取得目前持倉狀況
         current_pos = get_position()
-        
         # 開倉前檢查
         if action in ["open_long", "open_short"]:
             if current_pos != 0:
@@ -126,68 +118,65 @@ def T2_execute_signal(spfapi, global_params):
             if not check_margin():
                 update_gui("保證金不足", "red")
                 return False
-        
         # 平倉前檢查
         if action == "close":
             if current_pos == 0:
-                utils.output_msg_log("無持倉，跳過平倉", logger, logging.WARNING)
+                utils.output_msg_log("❌ 無持倉，跳過平倉", logger, logging.WARNING)
                 return False
-        
         # 執行下單
-        update_gui("下單中...", "orange")
-        success = execute_order(action, price)
-        
+        field = "T2_mg2" if signal.get("action", "close") == "close" else "T2_mg3"
+        msg0 = f"⚠️ 下單中...|{mmm} "
+        utils.output_msg_log(msg0, logger)
+        utils.global_state.update_specific_field(field, msg0)
+        success = execute_order(action, price)              # 下單
         if success:
             action_display = {
                 "open_long": f"開多@{price:.0f}",
                 "open_short": f"開空@{price:.0f}",
                 "close": f"平倉@{price:.0f}"
             }.get(action, action)
-            
-            update_gui(f"已送出: {reason}", "blue")
-            update_last_action(action_display)
-            utils.output_msg_log(f"下單送出 | {action} @ {price:.0f} | {reason}", logger)
+            msg0 = f"📨 下單已送出: {mmm}"
+            utils.output_msg_log(msg0, logger)
+            utils.global_state.update_specific_field(field, msg0)
         else:
-            update_gui(f"失敗: {reason}", "red")
-            utils.output_msg_log(f"下單失敗 | {action} @ {price:.0f} | {reason}", logger, logging.ERROR)
-        
+            msg0 = f"❌ 失敗: {mmm}"
+            utils.output_msg_log(msg0, logger,logging.ERROR)
+            utils.global_state.update_specific_field(field, msg0)       
         return success
-    
     # --- 主循環 -----------------------------------------------------------#
-    msg0 = f"T2 運行中 | 合約:{CONTRACT_CODE} | 手數:{TRADE_HAND}"
+    msg0 = f"✅ T2啟動中({utils.dt_str()})等待T4交易信號...|合約:{CONTRACT_CODE} 手數:{TRADE_HAND}"                  
     utils.output_msg_log(msg0, logger)
-    update_gui(msg0, "green")
-    
-    last_heartbeat = time.time()
-    
+    utils.global_state.update_specific_field("T2_mg1", msg0)
+    last_heartbeat = time.time()        # 心跳日志计数器（每5分钟记录一次）
     while not utils.global_state.flg_close:
         try:
-            # 等待信號（阻塞 1 秒）
             try:
-                signal = utils.global_state.q_t4_to_t2.get(block=True, timeout=1)
+                signal = utils.global_state.q_t4_to_t2.get(block=True, timeout=1)   # 等待信號（阻塞 1 秒）
                 utils.global_state.q_t4_to_t2.task_done()
             except queue.Empty:
-                # 心跳日誌（每 5 分鐘）
-                if time.time() - last_heartbeat >= 300:
-                    pos = get_position()
-                    pos_str = {1: "多", -1: "空", 0: "無"}.get(pos, "?")
-                    utils.output_msg_log(f"T2 運行中 | 持倉:{pos_str}", logger)
+                if time.time() - last_heartbeat >= 300:         # 心跳日誌（每 5 分鐘）
+                    msg0 = f"💓 T2運行中({utils.dt_str()})等待T4交易信號..."
+                    #utils.output_msg_log(msg0, logger)
+                    utils.global_state.update_specific_field("T2_mg1", msg0)
                     last_heartbeat = time.time()
+                time.sleep(0.5)
                 continue
-            
-            # 記錄收到信號
-            ts = signal.get("timestamp", 0)
-            signal_time = datetime.datetime.fromtimestamp(ts / 1000).strftime("%H:%M:%S") if ts else "--"
-            utils.output_msg_log(f"收到信號 | {signal.get('action')} | {signal_time}", logger)
-            
+            action = signal.get("action")
+            reason = signal.get("reason", "")
+            price  = signal.get("price", 0)
+            t_str  = (signal.get("timestamp", 0)/1000).strftime("%H:%M:%S") 
+            mmm = f"|{action} |@{price:.0f} |{reason} |{t_str} "
+            msg0 = f"📨 T2收到信號 {mmm} "
+            utils.output_msg_log(msg0, logger)
+            utils.global_state.update_specific_field("T2_mg1", msg0)
             # 處理信號
-            process_signal(signal)
-            
+            process_signal(signal,mmm)       
         except Exception as e:
-            utils.output_msg_log(f"T2 異常: {e}", logger, logging.ERROR)
-            update_gui(f"異常: {e}", "red")
+            msg0 = f"❌ T2 異常: {e}"
+            utils.output_msg_log(msg0, logger, logging.ERROR)
+            utils.global_state.update_specific_field("T2_mg1", msg0)
             time.sleep(3)
-    
     # 結束
-    utils.output_msg_log("T2 線程結束", logger)
-    update_gui("已停止", "gray")
+    msg0 = f"🛑 T2線程結束{utils.dt_str()}"
+    utils.output_msg_log(msg0, logger)
+    utils.global_state.update_specific_field("T2_mg1", msg0)
