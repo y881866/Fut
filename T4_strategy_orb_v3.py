@@ -1,18 +1,18 @@
 # 名稱:         T4_strategy_orb_v3.py T4策略模块（ORB + 自適應停損 實盤版 v3）
 # 功能:         實現ORB開盤區間突破策略，搭配自適應MA動態移動停損
 # 版本:         _01:2026/01/22 (基於orb_strategy_v3.py移植，整合自適應停損邏輯)
-# 策略邏輯:
-#   1. 開盤區間(OR): 09:00-09:29 計算30分鐘內的最高價/最低價
-#   2. 進場條件: 09:30-12:00 期間，前一根K線收盤價突破OR高點做多/突破OR低點做空
-#   3. 出場條件: 自適應MA停損 或 13:00強制平倉
-#   4. 當日最大交易次數可配置
-# 自適應停損邏輯:
-#   - 前15根K棒: 固定停損 55點
-#   - 虧損 > 5點: MA10 + offset(-5)
-#   - 獲利 < 15點: MA15 + offset(-12)
-#   - 獲利 < 30點: MA20 + offset(-15)
-#   - 獲利 >= 30點: MA20 + offset(-18)
-# --------------------------------------------------------------------------#
+# 版本:         _02:2026/02/05 (配合 T2 v2.0 新信號格式)
+# 版本:         _03:2026/02/07 (重大修正：移除本地position，統一讀取g_position)
+#                             (新增：等待持倉確認機制、緊急標記處理、LINE通知預留)
+# 版本:         _04:2026/02/07 (修正硬編碼：交易成本和合約規格從config.yaml讀取)
+# -------------------------------------------------------------------------#
+# 架構原則：
+#   - T4 只能【讀取】g_position，不能修改
+#   - 持倉更新統一由 T3 處理（實盤+模擬盤）
+#   - 開倉後需等待 g_position 確認（10秒超時）
+#   - 平倉後需等待 g_position 確認（15秒超時，失敗重試3次）
+#   - 平倉確認失敗啟動緊急標記，停止所有交易
+# -------------------------------------------------------------------------#
 import logging
 import time
 import queue
@@ -20,27 +20,42 @@ import datetime
 import numpy as np
 import pandas as pd
 import Class_utils as utils
-# --------------------------------------------------------------------------#
 import os
 import yaml
-# --------------------------------------------------------------------------#
-# ORB策略參數類（v3版本）- 支援從 config.yaml 讀取
-class ORBParamsV3:
-    def __init__(self):       # 初始化策略參數
-        # ========== 預設值 ==========
+
+# ==========================================================================#
+# 等待持倉確認 超時設定
+# ==========================================================================#
+OPEN_CONFIRM_TIMEOUT = 10    # 開倉確認超時（秒）
+CLOSE_CONFIRM_TIMEOUT = 15   # 平倉確認超時（秒）
+CLOSE_RETRY_MAX = 3          # 平倉重試次數
+
+# ==========================================================================#
+# ORB策略參數類 - 從 config.yaml 讀取
+# ==========================================================================#
+class ORBParams:
+    def __init__(self, logger=None):
+        if logger is None:
+            logger = logging.getLogger(__name__)
+        self.logger = logger
+        
+        # ===== 預設值 =====
         # OR 設定
         self.or_start_time = "09:00"
         self.or_end_time = "09:29"
         self.or_period = 30
         self.or_min_range = 40
         self.or_max_range = 120
+        
         # 交易時段
         self.trade_start = "09:30"
         self.trade_end = "12:00"
         self.force_exit_time = "13:00"
+        
         # 停損設定
         self.fixed_stop = 55
         self.ma_activation_bars = 15
+        
         # 自適應停損階段
         self.stage1_threshold = -5
         self.stage1_ma = 10
@@ -53,101 +68,142 @@ class ORBParamsV3:
         self.stage3_offset = -15
         self.stage4_ma = 20
         self.stage4_offset = -18
+        
         # 交易限制
         self.max_trades_per_day = 1
-        self.slippage = 2
+        
         # 篩選條件
         self.volume_filter_enabled = False
         self.volume_multiplier = 1.2
         self.or_avg_volume_min = 100
         self.volatility_filter_enabled = False
-        # 載入 config.yaml 
+        
+        # ===== 交易成本（從 config.yaml 讀取）=====
+        self.commission = 16          # 手續費（單邊）NTD
+        self.tax_rate = 0.00002       # 交易稅
+        self.slippage = 2             # 滑價（點）
+        
+        # ===== 合約規格（從 config.yaml 讀取）=====
+        self.multiplier = 50          # 每點價值 NTD
+        self.margin = 44500           # 保證金 NTD
+        self.tick_size = 1            # 最小跳動
+        
+        # 載入 config.yaml
         self._load_from_yaml()
-    def _load_from_yaml(self):   # 從 YAML 檔案載入參數
+
+    def _load_from_yaml(self):
         config_path = os.path.join(os.path.dirname(__file__), 'config.yaml')
         msg0 = ""
         try:
             with open(config_path, 'r', encoding='utf-8') as f:
                 config = yaml.safe_load(f)
-            if not config or 'strategy' not in config:
+            if not config:
+                msg0 = "config.yaml 為空，使用預設參數"
                 return
-            strategy = config['strategy']
-            # ===== OR 設定 =====
-            if 'or_start' in strategy:
-                self.or_start_time = strategy['or_start']
-            if 'or_end' in strategy:
-                # 轉換 "09:30" → "09:29"（因為我們收集到 or_end 前一分鐘）
-                self.or_end_time = strategy['or_end']
-            if 'or_min_range' in strategy:
-                self.or_min_range = strategy['or_min_range']
-            if 'or_max_range' in strategy:
-                self.or_max_range = strategy['or_max_range']
-            # ===== 交易時段 =====
-            if 'trade_start' in strategy:
-                self.trade_start = strategy['trade_start']
-            if 'trade_end' in strategy:
-                self.trade_end = strategy['trade_end']
-            if 'force_exit' in strategy:
-                self.force_exit_time = strategy['force_exit']
-            # ===== 停損設定 =====
-            if 'fixed_stop' in strategy:
-                self.fixed_stop = strategy['fixed_stop']
-            if 'ma_activation_bars' in strategy:
-                self.ma_activation_bars = strategy['ma_activation_bars']
-            # ===== 自適應停損 =====
-            if 'adaptive_stop' in strategy:
-                adaptive = strategy['adaptive_stop']
-                if 'stage1_threshold' in adaptive:
-                    self.stage1_threshold = adaptive['stage1_threshold']
-                if 'stage1_ma' in adaptive:
-                    self.stage1_ma = adaptive['stage1_ma']
-                if 'stage1_offset' in adaptive:
-                    self.stage1_offset = adaptive['stage1_offset']
-                if 'stage2_threshold' in adaptive:
-                    self.stage2_threshold = adaptive['stage2_threshold']
-                if 'stage2_ma' in adaptive:
-                    self.stage2_ma = adaptive['stage2_ma']
-                if 'stage2_offset' in adaptive:
-                    self.stage2_offset = adaptive['stage2_offset']
-                if 'stage3_threshold' in adaptive:
-                    self.stage3_threshold = adaptive['stage3_threshold']
-                if 'stage3_ma' in adaptive:
-                    self.stage3_ma = adaptive['stage3_ma']
-                if 'stage3_offset' in adaptive:
-                    self.stage3_offset = adaptive['stage3_offset']
-                if 'stage4_ma' in adaptive:
-                    self.stage4_ma = adaptive['stage4_ma']
-                if 'stage4_offset' in adaptive:
-                    self.stage4_offset = adaptive['stage4_offset']
-            # ===== 交易限制 =====
-            if 'max_trades_per_day' in strategy:
-                self.max_trades_per_day = strategy['max_trades_per_day']
-            # ===== 篩選條件 =====
-            if 'volume_filter_enabled' in strategy:
-                self.volume_filter_enabled = strategy['volume_filter_enabled']
-            if 'volume_breakout_ratio' in strategy:
-                self.volume_multiplier = strategy['volume_breakout_ratio']
-            if 'or_avg_volume_min' in strategy:
-                self.or_avg_volume_min = strategy['or_avg_volume_min']
-            if 'volatility_filter_enabled' in strategy:
-                self.volatility_filter_enabled = strategy['volatility_filter_enabled']
-            # ===== 交易成本（從 costs 區塊）=====
+            
+            # ===== 策略參數 =====
+            if 'strategy' in config:
+                strategy = config['strategy']
+                
+                # OR 設定
+                if 'or_start' in strategy: self.or_start_time = strategy['or_start']
+                if 'or_end' in strategy: self.or_end_time = strategy['or_end']
+                if 'or_min_range' in strategy: self.or_min_range = strategy['or_min_range']
+                if 'or_max_range' in strategy: self.or_max_range = strategy['or_max_range']
+                
+                # 交易時段
+                if 'trade_start' in strategy: self.trade_start = strategy['trade_start']
+                if 'trade_end' in strategy: self.trade_end = strategy['trade_end']
+                if 'force_exit' in strategy: self.force_exit_time = strategy['force_exit']
+                
+                # 停損設定
+                if 'fixed_stop' in strategy: self.fixed_stop = strategy['fixed_stop']
+                if 'ma_activation_bars' in strategy: self.ma_activation_bars = strategy['ma_activation_bars']
+                
+                # 自適應停損
+                if 'adaptive_stop' in strategy:
+                    adaptive = strategy['adaptive_stop']
+                    if 'stage1_threshold' in adaptive: self.stage1_threshold = adaptive['stage1_threshold']
+                    if 'stage1_ma' in adaptive: self.stage1_ma = adaptive['stage1_ma']
+                    if 'stage1_offset' in adaptive: self.stage1_offset = adaptive['stage1_offset']
+                    if 'stage2_threshold' in adaptive: self.stage2_threshold = adaptive['stage2_threshold']
+                    if 'stage2_ma' in adaptive: self.stage2_ma = adaptive['stage2_ma']
+                    if 'stage2_offset' in adaptive: self.stage2_offset = adaptive['stage2_offset']
+                    if 'stage3_threshold' in adaptive: self.stage3_threshold = adaptive['stage3_threshold']
+                    if 'stage3_ma' in adaptive: self.stage3_ma = adaptive['stage3_ma']
+                    if 'stage3_offset' in adaptive: self.stage3_offset = adaptive['stage3_offset']
+                    if 'stage4_ma' in adaptive: self.stage4_ma = adaptive['stage4_ma']
+                    if 'stage4_offset' in adaptive: self.stage4_offset = adaptive['stage4_offset']
+                
+                # 交易限制
+                if 'max_trades_per_day' in strategy: self.max_trades_per_day = strategy['max_trades_per_day']
+                
+                # 篩選條件
+                if 'volume_filter_enabled' in strategy: self.volume_filter_enabled = strategy['volume_filter_enabled']
+                if 'volume_breakout_ratio' in strategy: self.volume_multiplier = strategy['volume_breakout_ratio']
+                if 'or_avg_volume_min' in strategy: self.or_avg_volume_min = strategy['or_avg_volume_min']
+                if 'volatility_filter_enabled' in strategy: self.volatility_filter_enabled = strategy['volatility_filter_enabled']
+            
+            # ===== 交易成本 =====
             if 'costs' in config:
                 costs = config['costs']
-                if 'slippage' in costs:
-                    self.slippage = costs['slippage']
-            # 記錄載入成功
-            msg0 = f"✅ 已從 {config_path} 載入策略參數"
+                if 'commission' in costs: self.commission = costs['commission']
+                if 'tax_rate' in costs: self.tax_rate = costs['tax_rate']
+                if 'slippage' in costs: self.slippage = costs['slippage']
+            
+            # ===== 合約規格 =====
+            if 'contract' in config:
+                contract = config['contract']
+                if 'multiplier' in contract: self.multiplier = contract['multiplier']
+                if 'margin' in contract: self.margin = contract['margin']
+                if 'tick_size' in contract: self.tick_size = contract['tick_size']
+            
+            msg0 = "已從 config.yaml 載入策略參數"
+            
         except FileNotFoundError:
-            msg0 = f"⚠️ 找不到配置檔案: {config_path}，使用預設參數"
+            msg0 = "找不到 config.yaml，使用預設參數"
         except yaml.YAMLError as e:
-            msg0 = f"❌ YAML 解析錯誤: {e}，使用預設參數"
+            msg0 = f"YAML 解析錯誤: {e}"
         except Exception as e:
-            msg0 = f"❌ 載入配置檔案失敗: {e}，使用預設參數"
+            msg0 = f"載入配置失敗: {e}"
         finally:
             utils.global_state.update_specific_field("T4_msg3", msg0)
-    def print_params(self, logger=None):
-        """輸出當前參數設定"""
+
+    def calc_trade_cost(self, price, qty=1):
+        """
+        計算單次交易成本（雙邊）
+        price: 成交價格
+        qty: 手數
+        回傳: 總成本（NTD）
+        """
+        # 手續費（雙邊）
+        commission_total = self.commission * 2 * qty
+        # 交易稅（雙邊）
+        contract_value = price * self.multiplier * qty
+        tax_total = contract_value * self.tax_rate * 2
+        return commission_total + tax_total
+    
+    def calc_pnl_ntd(self, pnl_points, trade_count, avg_price=0):
+        """
+        計算損益（NTD）
+        pnl_points: 總損益點數
+        trade_count: 交易筆數
+        avg_price: 平均成交價（用於計算交易稅，0則忽略交易稅）
+        回傳: 淨損益（NTD）
+        """
+        # 點數損益
+        gross_pnl = pnl_points * self.multiplier
+        # 手續費（每筆交易雙邊）
+        commission_total = self.commission * 2 * trade_count
+        # 交易稅
+        if avg_price > 0:
+            contract_value = avg_price * self.multiplier
+            tax_total = contract_value * self.tax_rate * 2 * trade_count
+        else:
+            tax_total = 0
+        return gross_pnl - commission_total - tax_total
+
+    def _print_params(self):
         lines = [
             "=" * 60,
             "ORB 策略參數 (v3)",
@@ -159,428 +215,499 @@ class ORBParamsV3:
             f"  固定停損: {self.fixed_stop} 點",
             f"  MA啟動: {self.ma_activation_bars} 根後",
             "  自適應停損:",
-            f"    Stage1: 虧損>{-self.stage1_threshold}點 → MA{self.stage1_ma} + {self.stage1_offset}",
-            f"    Stage2: 獲利<{self.stage2_threshold}點 → MA{self.stage2_ma} + {self.stage2_offset}",
-            f"    Stage3: 獲利<{self.stage3_threshold}點 → MA{self.stage3_ma} + {self.stage3_offset}",
-            f"    Stage4: 獲利>={self.stage3_threshold}點 → MA{self.stage4_ma} + {self.stage4_offset}",
+            f"    Stage1: 虧損>{-self.stage1_threshold}點 → MA{self.stage1_ma}+{self.stage1_offset}",
+            f"    Stage2: 獲利<{self.stage2_threshold}點 → MA{self.stage2_ma}+{self.stage2_offset}",
+            f"    Stage3: 獲利<{self.stage3_threshold}點 → MA{self.stage3_ma}+{self.stage3_offset}",
+            f"    Stage4: 獲利>={self.stage3_threshold}點 → MA{self.stage4_ma}+{self.stage4_offset}",
             f"  每日交易: {self.max_trades_per_day} 次",
-            f"  滑點: {self.slippage} 點",
-            f"  成交量篩選: {'啟用' if self.volume_filter_enabled else '停用'}",
-            f"  波動率篩選: {'啟用' if self.volatility_filter_enabled else '停用'}",
+            "  --------- 交易成本 ---------",
+            f"  手續費: {self.commission} NTD/邊",
+            f"  交易稅: {self.tax_rate * 100:.4f}%",
+            f"  滑價: {self.slippage} 點",
+            "  --------- 合約規格 ---------",
+            f"  每點價值: {self.multiplier} NTD",
+            f"  保證金: {self.margin} NTD",
             "=" * 60,
         ]
         for line in lines:
-            if logger:
-                utils.output_msg_log(line, logger)
-            else:
-                print(line)
-# --------------------------------------------------------------------------#
-# T4主策略函數（v3版本）
+            utils.output_msg_log(line, self.logger)
+
+# ==========================================================================#
+# T4 主策略函數
+# ==========================================================================#
 def T4_strategy_orb(global_params, config_path=None):
-    """T4主策略函數 - ORB開盤區間突破 + 自適應MA停損（v3）
-    Args:
-        global_params: 全局參數
-        config_path: config.yaml 路徑（可選）
-    """
+    """T4主策略函數 - ORB開盤區間突破 + 自適應MA停損（v3）"""
+    
     logger = logging.getLogger('T4_PROC')
-    orb = ORBParamsV3()      # 導入策略參數 config.yaml 
-    # 輸出參數設定
-    orb.print_params(logger)
-    # ========== 狀態變量 ==========
-    # OR區間相關
-    or_high = None           # OR區間最高價
-    or_low = None            # OR區間最低價
-    or_range = None          # OR區間大小
-    or_volume_avg = None     # OR區間平均成交量
-    or_calculated = False    # OR區間是否已計算完成
-    or_valid = False         # OR區間是否有效
-    or_klines = []           # OR區間K線數據
-    # 持倉相關
-    position = None          # 當前持倉方向: None/'long'/'short'
-    entry_price = None       # 進場價格
-    entry_bar_index = None   # 進場時的K棒索引
-    trailing_stop = None     # 當前移動止損價
-    stop_type = None         # 停損類型
+    orb = ORBParams(logger)
+    orb._print_params()
+    
+    # ===== 狀態變量 =====
+    or_high = None
+    or_low = None
+    or_range = None
+    or_volume_avg = None
+    or_calculated = False
+    or_valid = False
+    or_klines = []
+    
+    # 進場相關（不再維護 position！改為讀取 g_position）
+    entry_price = None
+    entry_bar_index = None
+    trailing_stop = None
+    stop_type = None
+    
     # K線歷史
-    history_klines = []      # K線歷史數據
+    history_klines = []
+    
     # 統計相關
-    trade_count_today = 0    # 本日交易次數
-    daily_pnl_points = 0     # 當日累計損益（點數）
-    trade_history = []       # 交易記錄
-    # ========== 時間轉換 ==========
+    trade_count_today = 0
+    daily_pnl_points = 0
+    trade_history = []
+    total_entry_price = 0  # 用於計算平均進場價
+    
+    # ===== 時間轉換 =====
     or_start = datetime.datetime.strptime(orb.or_start_time, "%H:%M").time()
     or_end = datetime.datetime.strptime(orb.or_end_time, "%H:%M").time()
     trade_start = datetime.datetime.strptime(orb.trade_start, "%H:%M").time()
     trade_end = datetime.datetime.strptime(orb.trade_end, "%H:%M").time()
     force_exit = datetime.datetime.strptime(orb.force_exit_time, "%H:%M").time()
-    # ========== GUI初始化顯示 ==========
-    msg0 = f"✅ T4 運行中... | ORB策略v3|自適應停損 "
-    msg1 = f"ORB策略v3|自適應停損|OR:{orb.or_start_time}~{orb.or_end_time}|交易:{orb.trade_start}~{orb.trade_end}"
+    
+    # ===== GUI初始化 =====
+    msg0 = f"T4 運行中 | ORB策略v3 | 等待持倉確認機制已啟用"
     utils.output_msg_log(msg0, logger)
-    utils.output_msg_log(msg1, logger)
     utils.global_state.update_specific_field("T4_msg1", msg0)
-    utils.global_state.update_specific_field("T4_msg2", msg1)
+    utils.global_state.update_specific_field("T4_msg2", f"OR:{orb.or_start_time}~{orb.or_end_time} | 交易:{orb.trade_start}~{orb.trade_end}")
     utils.global_state.update_specific_field("T4_msg3", "等待OR區間計算...")
-    # --------------------------------------------------------------------------#
-    # 內部函數：計算MA
+    
+    # ==========================================================================#
+    # 內部輔助函數
+    # ==========================================================================#
+    def get_position():
+        """從 global_state 讀取持倉（唯一真相來源）"""
+        with utils.global_state.g_position_lock:
+            return utils.global_state.g_position
+    
+    def get_position_str():
+        pos = get_position()
+        return {1: "多單", -1: "空單", 0: "空倉"}.get(pos, "未知")
+    
+    def get_latest_price():
+        if history_klines:
+            return history_klines[-1]['c']
+        return 0
+    
+    def send_line_notification(message):
+        """發送 LINE 通知（預留接口）"""
+        utils.output_msg_log(f"[LINE預留] {message}", logger, logging.WARNING)
+    
+    def trigger_emergency(reason):
+        """觸發緊急標記，停止所有交易"""
+        utils.global_state.emergency_flag = True
+        msg = f"緊急標記啟動 | {reason} | 請人工介入！"
+        utils.output_msg_log(msg, logger, logging.CRITICAL)
+        utils.global_state.update_specific_field("T4_msg1", msg, {"color": "red"})
+        utils.global_state.update_specific_field("T4_msg4", "交易已停止，等待人工處理", {"color": "red"})
+        send_line_notification(f"[緊急] {msg}")
+    
+    def wait_for_position_confirm(expected_pos, timeout_sec, action_desc):
+        """等待持倉狀態變化確認"""
+        start_time = time.time()
+        check_interval = 0.5
+        
+        utils.output_msg_log(f"等待{action_desc}確認 | 預期持倉:{expected_pos} | 超時:{timeout_sec}秒", logger)
+        
+        while time.time() - start_time < timeout_sec:
+            current_pos = get_position()
+            if current_pos == expected_pos:
+                elapsed = time.time() - start_time
+                utils.output_msg_log(f"{action_desc}確認成功 | 耗時:{elapsed:.1f}秒", logger)
+                return True
+            time.sleep(check_interval)
+        
+        elapsed = time.time() - start_time
+        utils.output_msg_log(f"{action_desc}確認超時 | 耗時:{elapsed:.1f}秒 | 當前持倉:{get_position()}", logger, logging.WARNING)
+        return False
+    
+    def send_signal(action, price, reason):
+        """發送交易信號到T2"""
+        signal = {
+            "action": action,
+            "price": price,
+            "reason": reason,
+            "timestamp": int(time.time() * 1000)
+        }
+        try:
+            utils.global_state.q_t4_to_t2.put(signal, block=True, timeout=3)
+            utils.output_msg_log(f"信號發送 T4→T2 | {action} @ {price} | {reason}", logger)
+            return True
+        except queue.Full:
+            utils.output_msg_log(f"信號發送失敗(隊列滿) | {action}", logger, logging.ERROR)
+            return False
+    
+    def execute_open(action, price, reason):
+        """執行開倉（含等待確認）"""
+        expected_pos = 1 if action == "open_long" else -1
+        
+        if not send_signal(action, price, reason):
+            return False
+        
+        if wait_for_position_confirm(expected_pos, OPEN_CONFIRM_TIMEOUT, "開倉"):
+            utils.global_state.update_specific_field("T4_msg4", f"開倉成功 | {get_position_str()} @ {price}", {"color": "green"})
+            return True
+        else:
+            utils.output_msg_log(f"開倉確認超時，將在下根K線重新判斷", logger, logging.WARNING)
+            utils.global_state.update_specific_field("T4_msg4", "開倉確認超時", {"color": "orange"})
+            return False
+    
+    def execute_close(price, reason):
+        """執行平倉（含等待確認 + 重試機制）"""
+        nonlocal entry_price, entry_bar_index, trailing_stop, stop_type
+        
+        for retry in range(CLOSE_RETRY_MAX + 1):
+            retry_desc = "" if retry == 0 else f"(重試{retry}/{CLOSE_RETRY_MAX})"
+            
+            if not send_signal("close", price, f"{reason}{retry_desc}"):
+                continue
+            
+            if wait_for_position_confirm(0, CLOSE_CONFIRM_TIMEOUT, f"平倉{retry_desc}"):
+                utils.global_state.update_specific_field("T4_msg4", f"平倉成功 | @ {price}", {"color": "green"})
+                entry_price = None
+                entry_bar_index = None
+                trailing_stop = None
+                stop_type = None
+                return True
+            
+            if retry < CLOSE_RETRY_MAX:
+                price = get_latest_price()
+                utils.output_msg_log(f"平倉確認超時，準備重試 | 新價格:{price}", logger, logging.WARNING)
+                time.sleep(1)
+        
+        trigger_emergency(f"平倉確認失敗(重試{CLOSE_RETRY_MAX}次) | 最後嘗試價格:{price}")
+        return False
+    
     def calc_ma(klines, period):
-        """計算簡單移動平均線"""
         if len(klines) < period:
             return None
         close_prices = [k['c'] for k in klines[-period:]]
         return sum(close_prices) / period
-    # --------------------------------------------------------------------------#
-    # 內部函數：計算自適應停損
-    def calculate_adaptive_stop(entry_price, current_price, position_side, bars_held, klines):
-        """
-        計算自適應停損價格
-        Args:
-            entry_price: 進場價格
-            current_price: 當前價格（使用前一根收盤價）
-            position_side: 持倉方向 'long'/'short'
-            bars_held: 持倉K棒數
-            klines: K線歷史數據（用於計算MA）
-        Returns:
-            (stop_price, stop_type)
-        """
-        # 計算當前浮動獲利
-        if position_side == 'long':
-            profit = current_price - entry_price
+    
+    def calculate_adaptive_stop(entry_px, current_price, position_side, bars_held, klines):
+        """計算自適應停損價格"""
+        if position_side == 1:
+            profit = current_price - entry_px
         else:
-            profit = entry_price - current_price
-        # ===== 前N根K棒：固定停損 =====
+            profit = entry_px - current_price
+        
         if bars_held < orb.ma_activation_bars:
-            if position_side == 'long':
-                stop_price = entry_price - orb.fixed_stop
+            if position_side == 1:
+                stop_price = entry_px - orb.fixed_stop
             else:
-                stop_price = entry_price + orb.fixed_stop
+                stop_price = entry_px + orb.fixed_stop
             return round(stop_price, 1), 'fixed_stop'
-        # ===== N根後：自適應MA停損 =====
-        # 計算各週期MA
+        
         ma_stage1 = calc_ma(klines, orb.stage1_ma)
         ma_stage2 = calc_ma(klines, orb.stage2_ma)
         ma_stage3 = calc_ma(klines, orb.stage3_ma)
         ma_stage4 = calc_ma(klines, orb.stage4_ma)
+        
         if profit < orb.stage1_threshold:
-            # 虧損超過門檻：使用 stage1 MA
-            ma_value = ma_stage1
-            offset = orb.stage1_offset
-            s_type = f'ma{orb.stage1_ma}_tight'
+            ma_value, offset, s_type = ma_stage1, orb.stage1_offset, f'ma{orb.stage1_ma}_tight'
         elif profit < orb.stage2_threshold:
-            # 小賺：使用 stage2 MA
-            ma_value = ma_stage2
-            offset = orb.stage2_offset
-            s_type = f'ma{orb.stage2_ma}_medium'
+            ma_value, offset, s_type = ma_stage2, orb.stage2_offset, f'ma{orb.stage2_ma}_medium'
         elif profit < orb.stage3_threshold:
-            # 中賺：使用 stage3 MA
-            ma_value = ma_stage3
-            offset = orb.stage3_offset
-            s_type = f'ma{orb.stage3_ma}_standard'
+            ma_value, offset, s_type = ma_stage3, orb.stage3_offset, f'ma{orb.stage3_ma}_standard'
         else:
-            # 大賺：使用 stage4 MA，收緊保護
-            ma_value = ma_stage4
-            offset = orb.stage4_offset
-            s_type = f'ma{orb.stage4_ma}_protect'
-        # 檢查MA是否有效
+            ma_value, offset, s_type = ma_stage4, orb.stage4_offset, f'ma{orb.stage4_ma}_protect'
+        
         if ma_value is None:
-            if position_side == 'long':
-                return round(entry_price - orb.fixed_stop, 1), 'fixed_stop'
+            if position_side == 1:
+                return round(entry_px - orb.fixed_stop, 1), 'fixed_stop'
             else:
-                return round(entry_price + orb.fixed_stop, 1), 'fixed_stop'
-        # 計算停損價
-        if position_side == 'long':
+                return round(entry_px + orb.fixed_stop, 1), 'fixed_stop'
+        
+        if position_side == 1:
             stop_price = ma_value + offset
-            # 不能低於固定停損
-            min_stop = entry_price - orb.fixed_stop
+            min_stop = entry_px - orb.fixed_stop
             stop_price = max(stop_price, min_stop)
         else:
             stop_price = ma_value - offset
-            # 不能高於固定停損
-            max_stop = entry_price + orb.fixed_stop
+            max_stop = entry_px + orb.fixed_stop
             stop_price = min(stop_price, max_stop)
+        
         return round(stop_price, 1), s_type
-    # --------------------------------------------------------------------------#
-    # 內部函數：檢查突破信號
+    
     def check_breakout(prev_kline, current_time):
-        """
-        檢查突破信號（使用前一根K線收盤價，避免未來函數）
-        """
-        nonlocal or_high, or_low, or_volume_avg
-        # 檢查時間範圍
         if current_time < trade_start or current_time > trade_end:
             return 'none'
-        # 檢查OR是否有效
         if not or_valid:
             return 'none'
-        # 使用前一根K線收盤價判斷突破
+        
         prev_close = prev_kline['c']
-        # 成交量篩選（可選）
+        
         if orb.volume_filter_enabled and or_volume_avg and or_volume_avg > 0:
             if prev_kline['v'] < or_volume_avg * orb.volume_multiplier:
                 return 'none'
-        # 檢查突破
+        
         if prev_close > or_high:
             return 'long'
         elif prev_close < or_low:
             return 'short'
         return 'none'
-    # --------------------------------------------------------------------------#
-    # 內部函數：發送交易信號到T2
-    def send_signal(signal_type, price, stop_loss=None, take_profit=None): # 發送交易信號到T2
-
-
-        signal = {
-            "action": "open_long",      # 或 "open_short"
-            "price": current_price,
-            "reason": "OR突破做多",      # 或 "海龜突破做多" 等
-            "timestamp": current_kline['ts'],        }
-        try:
-            utils.global_state.q_t4_to_t2.put(signal, block=True, timeout=3)
-            utils.output_msg_log(f"📤 信號已發送 T4→T2 | {signal_type} | 價格:{price}", logger)
-            return True
-        except queue.Full:
-            utils.output_msg_log(f"❌ 信號發送失敗(隊列滿) | {signal_type}", logger, logging.ERROR)
-            return False
-    # --------------------------------------------------------------------------#
+    
+    # ==========================================================================#
     # 階段1：收集OR區間K線
-    msg0 = f"📊 T4階段1：等待OR區間K線 ({orb.or_start_time}~{orb.or_end_time} 收集{orb.or_period}根)"
+    # ==========================================================================#
+    msg0 = f"階段1：等待OR區間 ({orb.or_start_time}~{orb.or_end_time})"
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T4_msg1", msg0)
+    
     while not utils.global_state.flg_close and not or_calculated:
+        if utils.global_state.emergency_flag:
+            utils.output_msg_log("緊急標記啟動，T4停止運行", logger, logging.WARNING)
+            return
+        
         try:
             kline = utils.global_state.q_kline.get(block=True, timeout=5)
             utils.global_state.q_kline.task_done()
             history_klines.append(kline)
-            # 取得K線時間
+            
             kline_time = kline['t'].time()
-            # 收集OR區間K線（09:00~09:29）
+            
             if or_start <= kline_time <= or_end and len(or_klines) < orb.or_period:
                 or_klines.append(kline)
-                msg0 = f"📊 OR收集中 | {len(or_klines)}/{orb.or_period} | H:{kline['h']} L:{kline['l']} V:{kline['v']}"
-                utils.global_state.update_specific_field("T4_msg3", msg0)
-            # OR區間收集完成（當時間超過09:29且已收集足夠K線）
+                utils.global_state.update_specific_field("T4_msg3", f"OR收集 {len(or_klines)}/{orb.or_period}")
+            
             if kline_time > or_end and len(or_klines) >= orb.or_period:
-                # 計算OR高低點
                 or_high = max(k['h'] for k in or_klines)
                 or_low = min(k['l'] for k in or_klines)
                 or_range = or_high - or_low
                 or_volume_avg = sum(k['v'] for k in or_klines) / len(or_klines)
-                # 檢查OR區間是否有效
-                if or_range < orb.or_min_range:
-                    or_valid = False
-                    msg0 = f"⚠️ OR區間過小({or_range}點 < {orb.or_min_range}點)，今日不交易"
-                    utils.output_msg_log(msg0, logger, logging.WARNING)
-                    utils.global_state.update_specific_field("T4_msg3", msg0, {"color": "orange"})
-                elif or_range > orb.or_max_range:
-                    or_valid = False
-                    msg0 = f"⚠️ OR區間過大({or_range}點 > {orb.or_max_range}點)，今日不交易"
-                    utils.output_msg_log(msg0, logger, logging.WARNING)
-                    utils.global_state.update_specific_field("T4_msg3", msg0, {"color": "orange"})
-                else:
+                
+                if orb.or_min_range <= or_range <= orb.or_max_range:
                     or_valid = True
-                    msg0 = f"✅ OR計算完成 | 高:{or_high} 低:{or_low} 區間:{or_range}點 均量:{or_volume_avg:.0f}"
-                    utils.output_msg_log(msg0, logger)
-                    utils.global_state.update_specific_field("T4_msg3", msg0, {"color": "green"})
+                    msg0 = f"OR有效 | H:{or_high} L:{or_low} R:{or_range}"
+                else:
+                    or_valid = False
+                    if or_range < orb.or_min_range:
+                        msg0 = f"OR無效(太窄) | R:{or_range} < {orb.or_min_range}"
+                    else:
+                        msg0 = f"OR無效(太寬) | R:{or_range} > {orb.or_max_range}"
+                
+                utils.output_msg_log(msg0, logger)
+                utils.global_state.update_specific_field("T4_msg3", msg0)
                 or_calculated = True
+                
         except queue.Empty:
             continue
         except Exception as e:
-            msg0 = f"❌ OR區間收集異常: {e}"
-            utils.output_msg_log(msg0, logger, logging.ERROR)
-            utils.global_state.update_specific_field("T4_msg3", msg0, {"color": "green"})
-            import traceback
-            traceback.print_exc()
+            utils.output_msg_log(f"OR收集異常: {e}", logger, logging.ERROR)
             time.sleep(1)
-    # --------------------------------------------------------------------------#
-    # 階段2：主交易循環
-    msg0 = f"📊 階段2：進入主交易循環 | 自適應停損模式"
+    
+    if utils.global_state.flg_close:
+        return
+    
+    # ==========================================================================#
+    # 階段2：主策略循環
+    # ==========================================================================#
+    msg0 = f"階段2：策略運行中 | OR {'有效' if or_valid else '無效'} | 持倉:{get_position_str()}"
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T4_msg1", msg0)
+    
     while not utils.global_state.flg_close:
+        if utils.global_state.emergency_flag:
+            utils.output_msg_log("緊急標記啟動，T4停止運行", logger, logging.WARNING)
+            break
+        
         try:
-            # 等待新K線
             try:
-                kline = utils.global_state.q_kline.get(block=True, timeout=2)
+                kline = utils.global_state.q_kline.get(block=True, timeout=1)
                 utils.global_state.q_kline.task_done()
             except queue.Empty:
-                # 檢查強制平倉時間
-                current_time = datetime.datetime.now().time()
-                if position and current_time >= force_exit:
-                    with utils.global_state.g_tick_lock:
-                        exit_price = utils.global_state.g_latest_tick_price
-                    if exit_price > 0:
-                        # ===== 先統計再清空 =====
-                        pnl_points = (exit_price - entry_price) if position == 'long' else (entry_price - exit_price)
-                        daily_pnl_points += pnl_points
-                        trade_count_today += 1
-                        trade_history.append({
-                            "time": datetime.datetime.now().strftime("%H:%M:%S"),
-                            "direction": position,
-                            "entry": entry_price,
-                            "exit": exit_price,
-                            "pnl_points": pnl_points,
-                            "exit_reason": "time_force_exit"
-                        })
-                        msg0 = f"⏰ 強制平倉 | {position.upper()} | 進場:{entry_price} 出場:{exit_price:.1f} | 損益:{pnl_points:.1f}點"
-                        utils.output_msg_log(msg0, logger)
-                        utils.global_state.update_specific_field("T4_msg4", msg0, {"color": "red"})
-                        # 發送平倉信號
-                        if send_signal("clear_position", exit_price):
-                            position = None
-                            entry_price = None
-                            entry_bar_index = None
-                            trailing_stop = None
-                            stop_type = None
                 continue
-            history_klines.append(kline)
+            
             kline_time = kline['t'].time()
+            current_pos = get_position()
+            
+            # ===== 強制平倉時間檢查 =====
+            if current_pos != 0 and kline_time >= force_exit:
+                exit_price = kline['c']
+                
+                if entry_price:
+                    pnl_points = (exit_price - entry_price) if current_pos == 1 else (entry_price - exit_price)
+                    daily_pnl_points += pnl_points
+                    trade_count_today += 1
+                    total_entry_price += entry_price
+                    
+                    trade_history.append({
+                        "time": datetime.datetime.now().strftime("%H:%M:%S"),
+                        "direction": "long" if current_pos == 1 else "short",
+                        "entry": entry_price,
+                        "exit": exit_price,
+                        "pnl_points": pnl_points,
+                        "exit_reason": "time_force_exit",
+                        "bars_held": len(history_klines) - entry_bar_index if entry_bar_index else 0
+                    })
+                    
+                    msg0 = f"強制平倉 | {get_position_str()} | 損益:{pnl_points:.1f}點"
+                    utils.output_msg_log(msg0, logger)
+                    utils.global_state.update_specific_field("T4_msg4", msg0, {"color": "red"})
+                
+                execute_close(exit_price, "收盤清倉")
+                continue
+            
+            history_klines.append(kline)
             current_kline_index = len(history_klines)
-            # ------------------------------------------------------------------#
+            
+            # ==================================================================#
             # 無持倉：檢查進場信號
-            if position is None and trade_count_today < orb.max_trades_per_day and or_valid:
-                # 確保有前一根K線
+            # ==================================================================#
+            if current_pos == 0 and trade_count_today < orb.max_trades_per_day and or_valid:
                 if len(history_klines) >= 2:
                     prev_kline = history_klines[-2]
                     signal = check_breakout(prev_kline, kline_time)
+                    
                     if signal != 'none':
-                        # 計算進場價格（使用當前開盤價 + 滑點）
                         if signal == 'long':
-                            entry_price = kline['o'] + orb.slippage
+                            calc_entry_price = kline['o'] + orb.slippage
+                            calc_trailing_stop = calc_entry_price - orb.fixed_stop
+                            reason = "OR突破做多"
+                            action = "open_long"
                         else:
-                            entry_price = kline['o'] - orb.slippage
-                        # 計算初始停損（固定停損）
-                        if signal == 'long':
-                            trailing_stop = entry_price - orb.fixed_stop
-                        else:
-                            trailing_stop = entry_price + orb.fixed_stop
-                        stop_type = 'fixed_stop'
-                        # 發送進場信號
-                        signal_type = "buy" if signal == "long" else "sell"
-                        msg0 = f"🚀 突破信號 | {signal.upper()} | 進場:{entry_price} | 初始止損:{trailing_stop:.1f} (固定{orb.fixed_stop}點)"
+                            calc_entry_price = kline['o'] - orb.slippage
+                            calc_trailing_stop = calc_entry_price + orb.fixed_stop
+                            reason = "OR突破做空"
+                            action = "open_short"
+                        
+                        msg0 = f"突破信號 | {signal.upper()} | 進場:{calc_entry_price} | 止損:{calc_trailing_stop:.1f}"
                         utils.output_msg_log(msg0, logger)
-                        utils.global_state.update_specific_field("T4_mag4", msg0, {"color": "blue"})
-                        if send_signal(signal_type, entry_price, stop_loss=trailing_stop):
-                            position = signal
+                        utils.global_state.update_specific_field("T4_msg3", msg0, {"color": "blue"})
+                        
+                        if execute_open(action, calc_entry_price, reason):
+                            entry_price = calc_entry_price
                             entry_bar_index = current_kline_index
-                            msg0 = f"📌 持倉建立 | {position.upper()} | 進場:{entry_price} | 止損:{trailing_stop:.1f}"
+                            trailing_stop = calc_trailing_stop
+                            stop_type = 'fixed_stop'
+                            msg0 = f"持倉建立 | {get_position_str()} @ {entry_price}"
                             utils.output_msg_log(msg0, logger)
-                            utils.global_state.update_specific_field("T4_msg4", msg0)
-            # ------------------------------------------------------------------#
+            
+            # ==================================================================#
             # 有持倉：更新自適應停損並檢查出場
-            elif position is not None:
-                # 計算持倉K棒數
-                bars_held = current_kline_index - entry_bar_index
-                # 使用前一根收盤價計算獲利（避免未來函數）
+            # ==================================================================#
+            elif current_pos != 0 and entry_price is not None:
+                bars_held = current_kline_index - entry_bar_index if entry_bar_index else 0
+                
                 if len(history_klines) >= 2:
                     prev_close = history_klines[-2]['c']
                 else:
                     prev_close = kline['o']
-                # 計算自適應停損
+                
                 new_stop, new_stop_type = calculate_adaptive_stop(
-                    entry_price=entry_price,
+                    entry_px=entry_price,
                     current_price=prev_close,
-                    position_side=position,
+                    position_side=current_pos,
                     bars_held=bars_held,
                     klines=history_klines
                 )
-                # 更新停損（只能向有利方向移動）
-                if position == 'long':
-                    if new_stop > trailing_stop:
+                
+                if current_pos == 1:
+                    if trailing_stop is None or new_stop > trailing_stop:
                         trailing_stop = new_stop
                         stop_type = new_stop_type
                         profit = prev_close - entry_price
-                        msg0 = f"📈 停損更新 | {position.upper()} | 獲利:{profit:.1f}點 | 新止損:{trailing_stop:.1f} ({stop_type})"
-                        utils.output_msg_log(msg0, logger, logging.DEBUG)
-                        utils.global_state.update_specific_field("T4_msg4", f"止損:{trailing_stop:.1f} | {stop_type} | K棒:{bars_held}")
-                else:  # short
-                    if new_stop < trailing_stop:
+                        utils.global_state.update_specific_field("T4_msg4", f"止損:{trailing_stop:.1f} | {stop_type} | 獲利:{profit:.0f}")
+                else:
+                    if trailing_stop is None or new_stop < trailing_stop:
                         trailing_stop = new_stop
                         stop_type = new_stop_type
                         profit = entry_price - prev_close
-                        msg0 = f"📈 停損更新 | {position.upper()} | 獲利:{profit:.1f}點 | 新止損:{trailing_stop:.1f} ({stop_type})"
-                        utils.output_msg_log(msg0, logger, logging.DEBUG)
-                        utils.global_state.update_specific_field("T4_msg4", f"止損:{trailing_stop:.1f} | {stop_type} | K棒:{bars_held}")
-                # 檢查止損觸發
+                        utils.global_state.update_specific_field("T4_msg4", f"止損:{trailing_stop:.1f} | {stop_type} | 獲利:{profit:.0f}")
+                
                 exit_price = None
                 exit_reason = None
-                if position == 'long':
-                    if kline['l'] <= trailing_stop:
+                
+                if current_pos == 1:
+                    if trailing_stop and kline['l'] <= trailing_stop:
                         exit_price = trailing_stop - orb.slippage
                         exit_reason = stop_type
-                else:  # short
-                    if kline['h'] >= trailing_stop:
+                else:
+                    if trailing_stop and kline['h'] >= trailing_stop:
                         exit_price = trailing_stop + orb.slippage
                         exit_reason = stop_type
-                # 檢查強制平倉時間
-                if exit_price is None and kline_time >= force_exit:
-                    exit_price = kline['c']
-                    exit_reason = 'time_force_exit'
-                # 執行平倉
+                
                 if exit_price is not None:
-                    # ===== 先統計再清空 =====
-                    pnl_points = (exit_price - entry_price) if position == 'long' else (entry_price - exit_price)
+                    pnl_points = (exit_price - entry_price) if current_pos == 1 else (entry_price - exit_price)
                     daily_pnl_points += pnl_points
                     trade_count_today += 1
+                    total_entry_price += entry_price
+                    
                     trade_history.append({
                         "time": datetime.datetime.now().strftime("%H:%M:%S"),
-                        "direction": position,
+                        "direction": "long" if current_pos == 1 else "short",
                         "entry": entry_price,
                         "exit": exit_price,
                         "pnl_points": pnl_points,
                         "exit_reason": exit_reason,
                         "bars_held": bars_held
                     })
-                    # 顯示結果
-                    emoji = "🟢" if pnl_points > 0 else "🔴"
-                    msg0 = f"{emoji} 平倉 | {exit_reason} | {position.upper()} | 進場:{entry_price} 出場:{exit_price:.1f} | 損益:{pnl_points:.1f}點 | 持倉:{bars_held}根"
+                    
+                    result_icon = "+" if pnl_points > 0 else ""
+                    msg0 = f"平倉 | {exit_reason} | {get_position_str()} | {result_icon}{pnl_points:.1f}點"
                     utils.output_msg_log(msg0, logger)
-                    utils.global_state.update_specific_field("T4_msg4", msg0, {"color": "green" if pnl_points > 0 else "red"})
-                    # 當日統計
-                    pnl_ntd = daily_pnl_points * 50 - 75 * 2 * trade_count_today
-                    msg0 = f"📊 當日統計 | 交易:{trade_count_today}筆 | 累計:{daily_pnl_points:.1f}點 ({pnl_ntd:.0f} NTD)"
-                    utils.output_msg_log(msg0, logger)
-                    # 發送平倉信號
-                    if exit_reason == 'time_force_exit':
-                        signal_type = "clear_position"
+                    color = "green" if pnl_points > 0 else "red"
+                    utils.global_state.update_specific_field("T4_msg4", msg0, {"color": color})
+                    
+                    if pnl_points > 0:
+                        reason = "止盈"
                     else:
-                        signal_type = "stop_loss" if pnl_points < 0 else "take_profit"
-                    if send_signal(signal_type, exit_price):
-                        # 清空持倉狀態
-                        position = None
-                        entry_price = None
-                        entry_bar_index = None
-                        trailing_stop = None
-                        stop_type = None
-                        msg0 = f"✅ 平倉完成 | 今日剩餘次數:{orb.max_trades_per_day - trade_count_today}"
+                        reason = "止損"
+                    
+                    if execute_close(exit_price, reason):
+                        # 使用 config.yaml 的參數計算損益
+                        avg_price = total_entry_price / trade_count_today if trade_count_today > 0 else 0
+                        pnl_ntd = orb.calc_pnl_ntd(daily_pnl_points, trade_count_today, avg_price)
+                        msg0 = f"當日統計 | {trade_count_today}筆 | {daily_pnl_points:.1f}點 | {pnl_ntd:.0f} NTD"
                         utils.output_msg_log(msg0, logger)
-                        utils.global_state.update_specific_field("T4_msg4", msg0)
+                        
         except Exception as e:
-            msg0 = f"❌ T4策略異常: {e}"
-            utils.output_msg_log(msg0, logger, logging.ERROR)
-            utils.global_state.update_specific_field("T4_msg1", msg0, {"color": "red"})
+            utils.output_msg_log(f"T4策略異常: {e}", logger, logging.ERROR)
+            utils.global_state.update_specific_field("T4_msg1", f"異常: {e}", {"color": "red"})
             time.sleep(3)
-    # --------------------------------------------------------------------------#
-    # 收盤清理：查詢帳戶實際損益
+    
+    # ==========================================================================#
+    # 收盤清理
+    # ==========================================================================#
     try:
         if utils.global_state.spfapi:
             account = utils.global_state.spfapi.get_account()
             if account:
-                msg0 = f"📊 帳戶狀態 | 今日結算損益:{account.get('今日结算损益', 'N/A')} | 淨值:{account.get('账户净值', 'N/A')}"
+                msg0 = f"帳戶狀態 | 損益:{account.get('今日结算损益', 'N/A')} | 淨值:{account.get('账户净值', 'N/A')}"
                 utils.output_msg_log(msg0, logger)
     except Exception as e:
-        utils.output_msg_log(f"⚠️ 查詢帳戶失敗: {e}", logger, logging.WARNING)
-    # 輸出當日交易記錄
+        utils.output_msg_log(f"查詢帳戶失敗: {e}", logger, logging.WARNING)
+    
     if trade_history:
-        utils.output_msg_log(f"===== 當日交易記錄 =====", logger)
+        utils.output_msg_log("===== 當日交易記錄 =====", logger)
         for i, trade in enumerate(trade_history, 1):
             utils.output_msg_log(
                 f"  #{i} | {trade['time']} | {trade['direction'].upper()} | "
                 f"進:{trade['entry']} 出:{trade['exit']:.1f} | "
-                f"損益:{trade['pnl_points']:.1f}點 | {trade['exit_reason']}",
+                f"{trade['pnl_points']:.1f}點 | {trade['exit_reason']}",
                 logger
             )
-        utils.output_msg_log(f"===== 總計: {daily_pnl_points:.1f}點 =====", logger)
-    msg0 = f"📌 T4 收盤 | 線程結束 | 交易:{trade_count_today}筆 | 損益:{daily_pnl_points:.1f}點"
+        
+        # 最終損益計算（使用 config.yaml 參數）
+        avg_price = total_entry_price / trade_count_today if trade_count_today > 0 else 0
+        pnl_ntd = orb.calc_pnl_ntd(daily_pnl_points, trade_count_today, avg_price)
+        utils.output_msg_log(f"===== 總計: {daily_pnl_points:.1f}點 | {pnl_ntd:.0f} NTD =====", logger)
+    
+    if utils.global_state.emergency_flag:
+        msg0 = f"T4 緊急停止 | 請人工檢查持倉狀態！"
+    else:
+        avg_price = total_entry_price / trade_count_today if trade_count_today > 0 else 0
+        pnl_ntd = orb.calc_pnl_ntd(daily_pnl_points, trade_count_today, avg_price)
+        msg0 = f"T4 線程結束 | {trade_count_today}筆 | {daily_pnl_points:.1f}點 | {pnl_ntd:.0f} NTD"
+    
     utils.output_msg_log(msg0, logger)
-    utils.global_state.update_specific_field("T4_msg1", msg0, {"color": "gray"})
+    utils.global_state.update_specific_field("T4_msg1", msg0, {"color": "red" if utils.global_state.emergency_flag else "gray"})
     return

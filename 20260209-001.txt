@@ -1,0 +1,195 @@
+
+
+
+✅ 虛擬環境
+source /home/yar/Python/Fut/.venv/bin/activate
+
+#-----------------------------------------------------------------------------
+✅ 最終確認
+bashcd /home/yar/Python/Fut
+
+# 確認 Git 倉庫正常
+git status
+
+# 確認提交歷史完整
+git log --oneline
+
+# 確認所有代碼文件都在
+ls -lh *.py
+
+# 查看目錄總大小
+du -sh .
+
+🎊 恭喜你！任務完成！
+成功完成的事項：
+✅ 從 10,903 個恢復文件中篩選出 6,460 個 .py 文件
+✅ 找回 12 個核心代碼文件
+✅ 建立 Git 版本控制保護
+✅ 清理優化 Git 倉庫（1.3GB → 272KB）
+✅ 備份到 USB
+
+📋 今後的最佳實踐
+每天結束工作時：
+bash
+cd /home/yar/Python/Fut
+git add -A
+git commit -m "$(date +%Y-%m-%d) 工作備份"
+每週備份到 USB：
+bashcp -r /home/yar/Python/Fut /media/yar/yar_USB/Fut_Backup_$(date +%Y%m%d)
+```
+
+### 永遠記住：
+❌ **永遠不要執行 `git clean -fdx`**（除非你 100% 知道後果）  
+✅ **有疑問的命令先搜尋或詢問**  
+✅ **定期提交 Git 是最好的保險**  
+
+---
+
+## 🎯 最終狀態
+```
+/home/yar/Python/Fut/
+├── .git/           (272 KB - Git 倉庫)
+├── 12 個 .py 文件  (你的代碼)
+└── 總提交: 1 次
+
+
+
+
+#-----------------------------------------------------------------------
+
+
+ 基本比對並複製
+bashcd /media/yar/yar_USB/txtdir
+
+# 創建 OK 目錄
+mkdir -p ../OK
+
+# 比對單個關鍵字
+grep -l "T3_proc_callback" *.txt | while read f; do
+    cp "$f" ../OK/
+    echo "✓ 已複製: $f"
+done
+
+echo "完成！複製了 $(ls ../OK | wc -l) 個文件到 OK 目錄"
+
+🎯 比對多個關鍵字（任一符合）
+bashcd /media/yar/yar_USB/txtdir
+
+mkdir -p ../OK
+
+# 包含任一關鍵字就複製
+grep -l "T3_proc_callback\|Class_utils\|OnConnect\|OnOrder" *.txt | while read f; do
+    cp "$f" ../OK/
+    echo "✓ $f"
+done
+
+echo "完成！共 $(ls ../OK | wc -l) 個文件"
+
+🎯 比對多個關鍵字（必須全部符合）
+bashcd /media/yar/yar_USB/txtdir
+
+mkdir -p ../OK
+
+# 必須同時包含所有關鍵字
+for f in *.txt; do
+    if grep -q "import" "$f" && grep -q "def " "$f" && grep -q "class " "$f"; then
+        cp "$f" ../OK/
+        echo "✓ $f (包含 import + def + class)"
+    fi
+done
+
+echo "完成！共 $(ls ../OK | wc -l) 個文件"
+
+🎯 按不同關鍵字分類複製
+bashcd /media/yar/yar_USB/txtdir
+
+# 創建分類目錄
+mkdir -p ../OK/{T3,Utils,Callback,Main}
+
+# T3 相關
+grep -l "T3_proc_callback" *.txt | while read f; do
+    cp "$f" ../OK/T3/
+    echo "T3: $f"
+done
+
+# Utils 相關
+grep -l "Class_utils" *.txt | while read f; do
+    cp "$f" ../OK/Utils/
+    echo "Utils: $f"
+done
+
+# Callback 相關
+grep -l "OnConnect\|OnOrder\|OnTrade" *.txt | while read f; do
+    cp "$f" ../OK/Callback/
+    echo "Callback: $f"
+done
+
+# 主程序相關
+grep -l "T0_main\|主程序" *.txt | while read f; do
+    cp "$f" ../OK/Main/
+    echo "Main: $f"
+done
+
+# 統計
+echo ""
+echo "T3: $(ls ../OK/T3 2>/dev/null | wc -l) 個"
+echo "Utils: $(ls ../OK/Utils 2>/dev/null | wc -l) 個"
+echo "Callback: $(ls ../OK/Callback 2>/dev/null | wc -l) 個"
+echo "Main: $(ls ../OK/Main 2>/dev/null | wc -l) 個"
+
+🎯 自定義關鍵字版本
+bashcd /media/yar/yar_USB/txtdir
+
+mkdir -p ../OK
+
+# 在這裡修改你要搜尋的關鍵字
+KEYWORDS="T3_proc_callback|Class_utils|OnConnect|OnOrder"
+
+# 執行比對並複製
+grep -l "$KEYWORDS" *.txt | while read f; do
+    cp "$f" ../OK/
+    echo "✓ $f"
+done
+
+echo "完成！共 $(ls ../OK | wc -l) 個文件"
+
+🎯 帶統計和預覽版本
+bashcd /media/yar/yar_USB/txtdir
+
+mkdir -p ../OK
+
+# 你要搜尋的關鍵字
+KEYWORDS="T3_proc_callback|Class_utils"
+
+# 先統計
+total=$(grep -l "$KEYWORDS" *.txt 2>/dev/null | wc -l)
+echo "找到 $total 個匹配的文件"
+echo ""
+
+# 複製並顯示
+count=0
+grep -l "$KEYWORDS" *.txt | while read f; do
+    count=$((count + 1))
+    cp "$f" ../OK/
+    echo "[$count/$total] ✓ $f"
+    
+    # 顯示匹配的行
+    echo "  匹配內容: $(grep -m 1 -E "$KEYWORDS" "$f" | cut -c1-60)..."
+    echo ""
+done
+
+echo "完成！所有文件已複製到 /media/yar/yar_USB/OK"
+
+💡 推薦使用
+如果你要找多個關鍵字並分類：
+bashcd /media/yar/yar_USB/txtdir
+mkdir -p ../OK
+
+# 修改這裡的關鍵字
+grep -l "T3_proc_callback\|Class_utils\|OnConnect\|OnOrder" *.txt | while read f; do
+    cp "$f" ../OK/
+    echo "✓ $f"
+done
+
+echo "完成！共 $(ls ../OK | wc -l) 個文件"
+ls -lh ../OK

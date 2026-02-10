@@ -1,7 +1,8 @@
 # 名稱:         T5_trading_gui.py
 # 功能:         交易系統監控GUI - 左面板(訊息) + 右面板(專業K線圖)
-# 版本:         _03:2026/02/04 (改進：台灣色系、MACD、OR區間、進出場標記)
 # 布局:         左面板 1/4 (T0~T4訊息) | 右面板 3/4 (K線+成交量+MACD)
+# 版本:         _03:2026/02/04 (改進：台灣色系、MACD、OR區間、進出場標記)
+# 版本:         _04:2026/02/10 (誤刪後重建)
 # --------------------------------------------------------------------------#
 import wx
 import datetime
@@ -15,84 +16,42 @@ import os
 import platform
 import Class_utils as utils
 from config_display import DISPLAY_CONFIG, SECTION_TITLES
-
 # matplotlib 相關
 import matplotlib
 matplotlib.use('WXAgg')
 from matplotlib.backends.backend_wxagg import FigureCanvasWxAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
+logging.getLogger('matplotlib').setLevel(logging.WARNING)
 
 # --------------------------------------------------------------------------#
-# 配置 matplotlib 支持中文
-def setup_matplotlib_chinese():
-    system = platform.system()
-    if system == 'Windows':
-        font_paths = [
-            'C:/Windows/Fonts/msyh.ttc',
-            'C:/Windows/Fonts/simhei.ttf',
-            'C:/Windows/Fonts/simsun.ttc',
-        ]
-    elif system == 'Darwin':
-        font_paths = [
-            '/System/Library/Fonts/PingFang.ttc',
-            '/System/Library/Fonts/STHeiti Light.ttc',
-        ]
-    else:
-        font_paths = [
-            '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
-            '/usr/share/fonts/truetype/arphic/uming.ttc',
-            '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
-        ]
-    for font_path in font_paths:
-        if os.path.exists(font_path):
-            try:
-                matplotlib.font_manager.fontManager.addfont(font_path)
-                font_name = matplotlib.font_manager.FontProperties(fname=font_path).get_name()
-                matplotlib.rcParams['font.sans-serif'] = [font_name, 'DejaVu Sans']
-                matplotlib.rcParams['axes.unicode_minus'] = False
-                print(f"✅ 成功加載中文字體: {font_name}")
-                return
-            except:
-                continue
-    matplotlib.rcParams['font.sans-serif'] = ['DejaVu Sans']
-    matplotlib.rcParams['axes.unicode_minus'] = False
-
-setup_matplotlib_chinese()
-
-# --------------------------------------------------------------------------#
-class TradingGUI(wx.Frame):
-    """交易系統監控中心GUI - 左右面板布局"""
-    
-    # 固定顯示的 K 線數量
-    FIXED_KLINE_COUNT = 300
-    
+class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布局
+    FIXED_KLINE_COUNT = 300     # 固定顯示的 K 線數量
     # 顏色定義（台灣習慣：上漲紅、下跌綠）
-    COLOR_UP = '#FF3333'       # 上漲紅色
-    COLOR_DOWN = '#00DD00'     # 下跌綠色
-    COLOR_MA5 = '#FFFF00'      # MA5 黃色
-    COLOR_MA10 = '#FF8800'     # MA10 橙色
-    COLOR_MA20 = '#00FFFF'     # MA20 青色
-    COLOR_VOL = '#6688AA'      # 成交量 淺灰藍
-    COLOR_VOL_MA5 = '#FFFF00'  # 均量5 黃色
-    COLOR_VOL_MA10 = '#FF8800' # 均量10 橙色
-    COLOR_MACD_DIF = '#FFFF00' # DIF 黃色
-    COLOR_MACD_DEA = '#00FFFF' # DEA 青色
-    COLOR_MACD_POS = '#FF3333' # MACD柱正 紅色
-    COLOR_MACD_NEG = '#00DD00' # MACD柱負 綠色
-    COLOR_OR_LINE = '#FF00FF'  # OR區間線 紫色
+    COLOR_UP   = '#FF3333'      # 上漲紅色
+    COLOR_DOWN = '#00DD00'      # 下跌綠色
+    COLOR_MA5  = '#FFFF00'      # MA5 黃色
+    COLOR_MA10 = '#FF8800'      # MA10 橙色
+    COLOR_MA20 = '#00FFFF'      # MA20 青色
+    COLOR_VOL  = '#00FFFF'      # 成交量 青色
+    COLOR_VOL_MA5   = '#FFFF00' # 均量5 黃色
+    COLOR_VOL_MA10  = '#FF8800' # 均量10 橙色
+    COLOR_MACD_DIF  = '#FFFF00' # DIF 黃色
+    COLOR_MACD_DEA  = '#00FFFF' # DEA 青色
+    COLOR_MACD_POS  = '#FF3333' # MACD柱正 紅色
+    COLOR_MACD_NEG  = '#00DD00' # MACD柱負 綠色
+    COLOR_OR_LINE   = '#FF00FF' # OR區間線 紫色
     COLOR_STOP_LOSS = '#FF0000' # 停損線 紅色
-    COLOR_BG = '#141420'       # 背景色
+    COLOR_BG   = '#141420'       # 背景色
     COLOR_GRID = '#333333'     # 網格色
     COLOR_TEXT = '#AAAAAA'     # 文字色
-    
     # 交易標記存儲
     trade_markers = []  # [(index, price, type='buy'/'sell'), ...]
     or_range = None     # (or_high, or_low) OR區間
     stop_loss_price = None  # 停損價
     current_position = 0    # 當前持倉 (1=多, -1=空, 0=無)
     
-    def __init__(self, parent, title, auto_close_seconds):
+    def __init__(self, parent, title, auto_close_seconds):          # GUI 繪圖實例初始化
         screen_width, screen_height = wx.DisplaySize()
         window_width = int(screen_width * 0.95)
         window_height = int(screen_height * 0.9)
@@ -100,6 +59,7 @@ class TradingGUI(wx.Frame):
         super(TradingGUI, self).__init__(parent, title=title, size=(window_width, window_height), style=style)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.logger = logging.getLogger('GUIproc')
+        self.setup_matplotlib_chinese()  # 安裝中文字型
         self.field_displays = {}
         self.last_kline_count = 0
         self.figure = None
@@ -108,10 +68,26 @@ class TradingGUI(wx.Frame):
         self.init_ui()
         self.setup_timers(auto_close_seconds)
         self.Show()
-
-    # --------------------------------------------------------------------------#
-    def init_ui(self):
-        """初始化UI - 左右面板布局"""
+    def setup_matplotlib_chinese(self):                             # 配置 matplotlib 支持中文
+        font_paths = [
+                '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
+                '/usr/share/fonts/truetype/arphic/uming.ttc',
+                '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
+            ]
+        for font_path in font_paths:
+            if os.path.exists(font_path):
+                try:
+                    matplotlib.font_manager.fontManager.addfont(font_path)
+                    font_name = matplotlib.font_manager.FontProperties(fname=font_path).get_name()
+                    matplotlib.rcParams['font.sans-serif'] = [font_name, 'DejaVu Sans']
+                    matplotlib.rcParams['axes.unicode_minus'] = False
+                    utils.output_msg_log("✅ 成功加載中文字體: {font_name}", self.logger, logging.INFO) 
+                    return
+                except:
+                    continue
+        matplotlib.rcParams['font.sans-serif'] = ['DejaVu Sans']
+        matplotlib.rcParams['axes.unicode_minus'] = False
+    def init_ui(self):                                              # 初始化UI - 左右面板布局
         main_panel = wx.Panel(self)
         main_sizer = wx.BoxSizer(wx.VERTICAL)
         
@@ -137,10 +113,7 @@ class TradingGUI(wx.Frame):
         
         self.status_bar = self.CreateStatusBar()
         self.status_bar.SetStatusText("系統運行中 | K線圖每5秒更新")
-
-    # --------------------------------------------------------------------------#
-    def create_top_panel(self, parent):
-        """創建頂部欄"""
+    def create_top_panel(self, parent):                             # 創建頂部欄
         top_panel = wx.Panel(parent)
         top_sizer = wx.BoxSizer(wx.HORIZONTAL)
         
@@ -185,10 +158,7 @@ class TradingGUI(wx.Frame):
         
         top_panel.SetSizer(top_sizer)
         return top_panel
-
-    # --------------------------------------------------------------------------#
-    def create_left_panel(self, parent):
-        """創建左面板 - T0~T4 訊息區"""
+    def create_left_panel(self, parent):                            # 創建左面板 - T0~T4 訊息區
         left_panel = wx.Panel(parent)
         left_panel.SetBackgroundColour(wx.Colour(245, 245, 250))
         left_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -211,10 +181,7 @@ class TradingGUI(wx.Frame):
         left_sizer.Add(scroll_window, 1, wx.EXPAND | wx.ALL, 5)
         left_panel.SetSizer(left_sizer)
         return left_panel
-
-    # --------------------------------------------------------------------------#
-    def create_section_panel(self, parent, section_id):
-        """創建區塊面板"""
+    def create_section_panel(self, parent, section_id):             # 創建區塊面板
         section_title = SECTION_TITLES.get(section_id, section_id)
         static_box = wx.StaticBox(parent, label=section_title)
         static_box.SetFont(wx.Font(10, wx.DEFAULT, wx.NORMAL, wx.BOLD))
@@ -244,7 +211,7 @@ class TradingGUI(wx.Frame):
             for field_id, config in row_fields:
                 if config.get("font") == "title":
                     continue
-                width = min(config.get("width", 200), 380)
+                width = min(config.get("width", 180), 200)
                 text_ctrl = wx.TextCtrl(
                     inner_panel, value="--",
                     style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE,
@@ -263,10 +230,7 @@ class TradingGUI(wx.Frame):
         inner_panel.SetSizer(vbox)
         section_sizer.Add(inner_panel, 0, wx.EXPAND | wx.ALL, 5)
         return section_sizer
-
-    # --------------------------------------------------------------------------#
-    def create_right_panel(self, parent):
-        """創建右面板 - K線圖區"""
+    def create_right_panel(self, parent):                           # 創建右面板 - K線圖區
         right_panel = wx.Panel(parent)
         right_panel.SetBackgroundColour(wx.Colour(20, 20, 30))
         right_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -274,7 +238,7 @@ class TradingGUI(wx.Frame):
         chart_title = wx.StaticText(right_panel, label="📈 K線圖 + MACD")
         chart_title.SetFont(wx.Font(12, wx.DEFAULT, wx.NORMAL, wx.BOLD))
         chart_title.SetForegroundColour(wx.WHITE)
-        right_sizer.Add(chart_title, 0, wx.ALL, 10)
+        right_sizer.Add(chart_title, 0, wx.ALL, 3)
         
         self.chart_panel = wx.Panel(right_panel)
         self.chart_panel.SetBackgroundColour(wx.Colour(20, 20, 30))
@@ -291,10 +255,7 @@ class TradingGUI(wx.Frame):
         
         self.draw_empty_chart()
         return right_panel
-
-    # --------------------------------------------------------------------------#
-    def draw_empty_chart(self):
-        """繪製空白圖表"""
+    def draw_empty_chart(self):                                     # 繪製空白圖表
         self.figure.clear()
         ax = self.figure.add_subplot(111)
         ax.set_facecolor(self.COLOR_BG)
@@ -306,10 +267,7 @@ class TradingGUI(wx.Frame):
         for spine in ax.spines.values():
             spine.set_visible(False)
         self.canvas.draw()
-
-    # --------------------------------------------------------------------------#
-    def calculate_macd(self, df, fast=12, slow=26, signal=9):
-        """計算 MACD 指標"""
+    def calculate_macd(self, df, fast=12, slow=26, signal=9):       # 計算 MACD 指標
         close = df['Close']
         ema_fast = close.ewm(span=fast, adjust=False).mean()
         ema_slow = close.ewm(span=slow, adjust=False).mean()
@@ -317,10 +275,7 @@ class TradingGUI(wx.Frame):
         dea = dif.ewm(span=signal, adjust=False).mean()
         macd_hist = (dif - dea) * 2
         return dif, dea, macd_hist
-
-    # --------------------------------------------------------------------------#
-    def draw_kline_chart(self, klines):
-        """繪製完整 K 線圖（K線 + 成交量 + MACD）"""
+    def draw_kline_chart(self, klines):                             # 繪製完整 K 線圖（K線 + 成交量 + MACD）
         if not klines or len(klines) < 1:
             return
         try:
@@ -329,11 +284,11 @@ class TradingGUI(wx.Frame):
             if not all(col in df.columns for col in ['ts', 'o', 'h', 'l', 'c', 'v']):
                 return
             
-            df['datetime'] = pd.to_datetime(df['ts'], unit='s')
+            df['datetime'] = pd.to_datetime(df['ts'], unit='ms')
             df.set_index('datetime', inplace=True)
             df = df.rename(columns={'o': 'Open', 'h': 'High', 'l': 'Low', 'c': 'Close', 'v': 'Volume'})
             df = df[['Open', 'High', 'Low', 'Close', 'Volume']]
-
+            
             if len(df) > self.FIXED_KLINE_COUNT:
                 df = df.tail(self.FIXED_KLINE_COUNT)
             
@@ -344,23 +299,19 @@ class TradingGUI(wx.Frame):
             df['VOL_MA5'] = df['Volume'].rolling(window=5).mean()
             df['VOL_MA10'] = df['Volume'].rolling(window=10).mean()
             df['DIF'], df['DEA'], df['MACD'] = self.calculate_macd(df)
-            
             # 清除舊圖並創建子圖
-            self.figure.clear()
-            
+            self.figure.clear()         
             # 面板高度分配（從下到上）：
-            # - 底部留白 0.08 給時間標籤
-            # - MACD: 0.08~0.22 (高度 0.14)
-            # - 成交量: 0.24~0.38 (高度 0.14)
-            # - K線: 0.40~0.95 (高度 0.55)
-            #ax_kline = self.figure.add_axes([0.05, 0.40, 0.92, 0.55])   # K線 (55%)
-            #ax_vol = self.figure.add_axes([0.05, 0.24, 0.92, 0.14])     # 成交量 (14%)
-            #ax_macd = self.figure.add_axes([0.05, 0.08, 0.92, 0.14])    # MACD (14%)
-            ax_kline = self.figure.add_axes([0.04, 0.55, 0.92, 0.40])    # K線 (55%)
-            ax_vol   = self.figure.add_axes([0.04, 0.40, 0.92, 0.14])    # 成交量 (14%)
-            ax_macd  = self.figure.add_axes([0.04, 0.25, 0.92, 0.14])    # MACD (14%)
+            # - 時間標籤區:  0.00~0.19 (高度 0.19)
+            # - MACD:      0.20~0.34 (高度 0.14)
+            # - 成交量:     0.35~0.49 (高度 0.14)
+            # - K線:        0.50~0.95 (高度 0.45)
+            # - 頂部標題:    0.96~1.00 (高度 0.04)
 
-
+            ax_macd  = self.figure.add_axes([0.05, 0.20, 0.92, 0.14])  # MACD            
+            ax_vol   = self.figure.add_axes([0.05, 0.35, 0.92, 0.14])  # 成交量            
+            ax_kline = self.figure.add_axes([0.05, 0.50, 0.92, 0.45])  # K線
+            
             for ax in [ax_kline, ax_vol, ax_macd]:
                 ax.set_facecolor(self.COLOR_BG)
             
@@ -387,15 +338,7 @@ class TradingGUI(wx.Frame):
                 ax_kline.axhline(y=self.stop_loss_price, color=self.COLOR_STOP_LOSS, linestyle='-', linewidth=2, label=f'停損:{self.stop_loss_price:.0f}')
             
             # ===== 5. 繪製進出場標記 =====
-            for marker in self.trade_markers:
-                idx, price, marker_type = marker
-                if idx < len(df):
-                    if marker_type == 'buy':
-                        ax_kline.annotate('▲', xy=(idx, price), fontsize=12, color='#FF0000', 
-                                         ha='center', va='top', fontweight='bold')
-                    elif marker_type == 'sell':
-                        ax_kline.annotate('▼', xy=(idx, price), fontsize=12, color='#00FF00', 
-                                         ha='center', va='bottom', fontweight='bold')
+            self._draw_trade_markers(ax_kline, ax_vol, ax_macd)
             
             # ===== 6. 繪製成交量 =====
             self.plot_volume(ax_vol, df)
@@ -419,13 +362,12 @@ class TradingGUI(wx.Frame):
             for i in range(len(df)):
                 dt = df.index[i]
                 # 08:45 開盤標記，或每 15 分鐘標記
-                if dt.minute % 30 == 0 or (dt.hour == 8 and dt.minute == 45):
+                if dt.minute % 15 == 0 or (dt.hour == 8 and dt.minute == 45):
                     tick_positions.append(i)
                     tick_labels.append(dt.strftime('%H:%M'))
-                    hour_line_positions.append(i)
                 # 整點格線（每小時 00 分）
-                #if dt.minute == 0:
-                #    hour_line_positions.append(i)
+                if dt.minute == 0:
+                    hour_line_positions.append(i)
             
             # 繪製整點垂直格線（暗灰色）
             for ax in [ax_kline, ax_vol, ax_macd]:
@@ -444,6 +386,8 @@ class TradingGUI(wx.Frame):
             for ax in [ax_kline, ax_vol, ax_macd]:
                 ax.yaxis.tick_left()
                 ax.yaxis.set_label_position('left')
+                #ax.yaxis.tick_right()
+                #ax.yaxis.set_label_position('right')
                 ax.tick_params(axis='y', colors=self.COLOR_TEXT, labelsize=9)
                 ax.grid(True, linestyle=':', alpha=0.3, color=self.COLOR_GRID)
                 ax.set_axisbelow(True)
@@ -471,18 +415,15 @@ class TradingGUI(wx.Frame):
             # 持倉狀態文字（使用純文字符號，避免 Emoji 相容性問題）
             pos_display = {1: '[多單]', -1: '[空單]', 0: '[空倉]'}.get(self.current_position, '[空倉]')
             
-            title = (f" {df.index[0].strftime('%Y-%m-%d')}  最新:{latest['Close']:.0f}  O:{latest['Open']:.0f}  H:{latest['High']:.0f}  L:{latest['Low']:.0f} "
+            title = (f"最新:{latest['Close']:.0f} O:{latest['Open']:.0f} H:{latest['High']:.0f} L:{latest['Low']:.0f} "
                     f"{arrow}{abs(price_change):.0f}({change_pct:+.2f}%) | "
                     f"K線:{len(df)}/{self.FIXED_KLINE_COUNT} | {pos_display}")
             ax_kline.set_title(title, fontsize=11, color=color, loc='left', pad=8, fontweight='bold')
             
             # 圖例
-            ax_kline.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', 
-                           edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=3)
-            ax_vol.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',
-                         edgecolor='#444444', labelcolor='white', framealpha=0.8)
-            ax_macd.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',
-                          edgecolor='#444444', labelcolor='white', framealpha=0.8)
+            ax_kline.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=7)
+            ax_vol.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',   edgecolor='#444444', labelcolor='white', framealpha=0.8)
+            ax_macd.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',  edgecolor='#444444', labelcolor='white', framealpha=0.8)
             
             # Y 軸標籤
             ax_vol.set_ylabel('Vol', fontsize=8, color=self.COLOR_TEXT)
@@ -499,10 +440,7 @@ class TradingGUI(wx.Frame):
             self.logger.warning(f"繪製K線圖失敗: {e}")
             import traceback
             traceback.print_exc()
-
-    # --------------------------------------------------------------------------#
-    def plot_candlestick(self, ax, df):
-        """繪製 K 線（台灣習慣：上漲紅、下跌綠）"""
+    def plot_candlestick(self, ax, df):                             # 繪製 K 線（台灣習慣：上漲紅、下跌綠）
         for i in range(len(df)):
             o, h, l, c = df['Open'].iloc[i], df['High'].iloc[i], df['Low'].iloc[i], df['Close'].iloc[i]
             color = self.COLOR_UP if c >= o else self.COLOR_DOWN
@@ -517,15 +455,9 @@ class TradingGUI(wx.Frame):
                 ax.bar(i, body_height, bottom=body_bottom, width=0.6, color=color, edgecolor=color)
             else:
                 ax.plot([i-0.3, i+0.3], [c, c], color=color, linewidth=1)
-
-    # --------------------------------------------------------------------------#
-    def plot_volume(self, ax, df):
-        """繪製成交量（淺灰藍色）"""
+    def plot_volume(self, ax, df):                                  # 繪製成交量（淺灰藍色）
         ax.bar(range(len(df)), df['Volume'].values, color=self.COLOR_VOL, alpha=0.7, width=0.6)
-
-    # --------------------------------------------------------------------------#
-    def plot_macd(self, ax, df):
-        """繪製 MACD 指標"""
+    def plot_macd(self, ax, df):                                    # 繪製 MACD 指標
         x = range(len(df))
         
         # 繪製 MACD 柱狀圖
@@ -538,36 +470,7 @@ class TradingGUI(wx.Frame):
         
         # 零軸線
         ax.axhline(y=0, color='#666666', linestyle='-', linewidth=0.5)
-
-    # --------------------------------------------------------------------------#
-    # 外部調用接口：設定 OR 區間
-    def set_or_range(self, or_high, or_low):
-        """設定 OR 區間（供 T4 調用）"""
-        self.or_range = (or_high, or_low)
-    
-    # 外部調用接口：設定停損價
-    def set_stop_loss(self, price):
-        """設定停損價（供 T4 調用）"""
-        self.stop_loss_price = price
-    
-    # 外部調用接口：新增交易標記
-    def add_trade_marker(self, index, price, marker_type='buy'):
-        """新增交易標記（供 T4 調用）"""
-        self.trade_markers.append((index, price, marker_type))
-    
-    # 外部調用接口：清除交易標記
-    def clear_trade_markers(self):
-        """清除所有交易標記"""
-        self.trade_markers = []
-    
-    # 外部調用接口：設定持倉狀態
-    def set_position(self, position):
-        """設定持倉狀態 (1=多, -1=空, 0=無)"""
-        self.current_position = position
-
-    # --------------------------------------------------------------------------#
-    def set_widget_color(self, widget, color_name, foreground=True):
-        """設置控件顏色"""
+    def set_widget_color(self, widget, color_name, foreground=True):# 設置控件顏色
         color_map = {
             "green": wx.Colour(0, 180, 0),
             "red": wx.Colour(220, 50, 50),
@@ -585,38 +488,30 @@ class TradingGUI(wx.Frame):
             widget.SetForegroundColour(color)
         else:
             widget.SetBackgroundColour(color)
-
-    # --------------------------------------------------------------------------#
-    def setup_timers(self, auto_close_seconds):
-        """設置定時器"""
+    def setup_timers(self, auto_close_seconds):                     # 設置定時器
+        # 時間顯示刷新 1秒
         self.timer = wx.Timer(self)
-        self.Bind(wx.EVT_TIMER, self.on_timer, self.timer)
-        self.timer.Start(100)
-        
+        self.Bind(wx.EVT_TIMER, self.on_timer, self.timer)  
+        self.timer.Start(1000)
+        # 設定 時間到(13:46) 自動關閉GUI   (暫時停用) 
         if auto_close_seconds > 0:
             self.close_timer = wx.Timer(self)
             self.Bind(wx.EVT_TIMER, self.on_auto_close, self.close_timer)
             self.close_timer.Start(auto_close_seconds * 1000, oneShot=True)
             utils.output_msg_log(f"⏰ GUI自動關閉定時器設置: {auto_close_seconds}秒後關閉", self.logger)
-        
+        # 右面板顯示刷新 5秒
         self.kline_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.update_kline_chart, self.kline_timer)
         self.kline_timer.Start(5000)
-        
+        # 左面板顯示刷新 1秒
         self.datetime_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.update_datetime_display, self.datetime_timer)
         self.datetime_timer.Start(1000)
-
-    # --------------------------------------------------------------------------#
-    def on_timer(self, event):
-        """定時器事件"""
+    def on_timer(self, event):                                      # 定時器事件
         self.process_field_updates()
         if utils.global_state.flg_close:
             self.close()
-
-    # --------------------------------------------------------------------------#
-    def update_kline_chart(self, event=None):
-        """更新 K 線圖"""
+    def update_kline_chart(self, event=None):                       # 更新 K 線圖
         try:
             klines = utils.global_state.gui_kline_get
             if callable(klines):
@@ -638,10 +533,7 @@ class TradingGUI(wx.Frame):
                 
         except Exception as e:
             self.logger.warning(f"K線圖更新失敗: {e}")
-
-    # --------------------------------------------------------------------------#
-    def update_datetime_display(self, event):
-        """更新日期時間顯示"""
+    def update_datetime_display(self, event):                       # 更新日期時間顯示
         now = datetime.datetime.now()
         self.date_label.SetLabel(now.strftime("%Y/%m/%d"))
         self.time_label.SetLabel(now.strftime("%H:%M:%S"))
@@ -649,10 +541,7 @@ class TradingGUI(wx.Frame):
             self.time_label.SetForegroundColour(wx.Colour(220, 0, 0))
         else:
             self.time_label.SetForegroundColour(wx.Colour(150, 0, 0))
-
-    # --------------------------------------------------------------------------#
-    def process_field_updates(self):
-        """處理字段更新隊列"""
+    def process_field_updates(self):                                # 處理字段更新隊列
         max_updates = 50
         processed = 0
         while processed < max_updates:
@@ -667,10 +556,7 @@ class TradingGUI(wx.Frame):
                     processed += 1
             except queue.Empty:
                 break
-
-    # --------------------------------------------------------------------------#
-    def apply_display_style(self, display, style):
-        """應用顯示樣式"""
+    def apply_display_style(self, display, style):                  # 應用顯示樣式
         if 'color' in style:
             self.set_widget_color(display, style['color'], foreground=True)
         if style.get('blink'):
@@ -684,19 +570,14 @@ class TradingGUI(wx.Frame):
             font = display.GetFont()
             font.SetWeight(wx.FONTWEIGHT_BOLD)
             display.SetFont(font)
-
-    # --------------------------------------------------------------------------#
-    def on_close(self, event):
+    def on_close(self, event):                                      # 關閉窗口事件
         self.close()
-
-    def on_close_button_click(self, event):
+    def on_close_button_click(self, event):                         # 關閉按鈕
         self.close()
-
-    def on_auto_close(self, event):
+    def on_auto_close(self, event):                                 # 自動關閉事件
         utils.output_msg_log(f"⏰ GUI自動關閉時間已到", self.logger)
-        self.close()
-
-    def close(self):
+        #self.close()
+    def close(self):                                                # 關閉GUI 銷毀窗口
         try:
             for timer_name in ['timer', 'close_timer', 'kline_timer', 'datetime_timer']:
                 timer = getattr(self, timer_name, None)
@@ -708,13 +589,58 @@ class TradingGUI(wx.Frame):
             utils.output_msg_log(f"📌 GUI窗口已關閉", self.logger)
         except Exception as e:
             utils.output_msg_log(f"❌ GUI關閉異常: {e}", self.logger, logging.ERROR)
-
+    # 外部調用接口 -------------------------------------------------- #
+    def set_or_range(self, or_high, or_low):                        # 設定OR區間  (供 T4 調用)
+        self.or_range = (or_high, or_low)
+    def set_stop_loss(self, price):                                 # 設定停損價  (供 T4 調用)
+        self.stop_loss_price = price
+    def add_trade_marker(self, bar_index, price, marker_type):      # 新增交易標記
+        # 參數: bar_index: K線索引 ; price: 成交價格; marker_type: 'buy' 或 'sell'
+        self.trade_markers.append({
+            'index': bar_index,
+            'price': price,
+            'type': marker_type  })
+    def _draw_trade_markers(self, ax_kline, ax_vol, ax_macd):       # 繪製交易標記（垂直虛線 + 價格標籤 + 底部標記）        
+        for m in self.trade_markers:
+            idx = m['index']
+            price = m['price']
+            marker_type = m['type']
+            if marker_type == 'buy':
+                color = '#FF0000'      # 紅色（台灣習慣：買=紅）
+                label = '進'
+                marker = '^'
+            else:
+                color = '#00DD00'      # 綠色（台灣習慣：賣=綠）
+                label = '出'
+                marker = 'v'         
+            # 1. 垂直虛線（貫穿三個面板）
+            for ax in [ax_kline, ax_vol, ax_macd]:
+                ax.axvline(x=idx, color=color, linestyle='--', linewidth=1.0, alpha=0.6)
+            # 2. K線圖上的價格標籤
+            ax_kline.annotate(
+                f'{label}{price:.0f}',
+                xy=(idx, price),
+                xytext=(8, 0),
+                textcoords='offset points',
+                fontsize=9,
+                color=color,
+                fontweight='bold',
+                bbox=dict(boxstyle='round,pad=0.2', facecolor='white', edgecolor=color, alpha=0.8)
+            )
+            # 3. MACD 底部的三角形標記
+            ylim = ax_macd.get_ylim()
+            y_pos = ylim[0] + (ylim[1] - ylim[0]) * 0.1  # 底部 10% 位置
+            ax_macd.scatter(idx, y_pos, marker=marker, s=120, color=color, zorder=10, edgecolors='white', linewidths=0.5)
+    def clear_trade_markers(self):                                  # 清除所有交易標記"""
+        self.trade_markers = []
+    def set_position(self, position):                               # 設定持倉狀態 (1=多, -1=空, 0=無)
+        self.current_position = position
 # --------------------------------------------------------------------------#
 # 測試代碼
 if __name__ == "__main__":
     import random
     
-    def generate_test_klines(count=150):
+    def generate_test_klines(count=300):
         klines = []
         base_price = 20000
         base_time = datetime.datetime.now().replace(hour=8, minute=45, second=0) - datetime.timedelta(minutes=count)
@@ -730,7 +656,7 @@ if __name__ == "__main__":
         return klines
     
     app = wx.App()
-    test_klines = generate_test_klines(150)
+    test_klines = generate_test_klines()
     for k in test_klines:
         utils.global_state.gui_kline_append(k)
     utils.global_state.symbol = "MXF202602"

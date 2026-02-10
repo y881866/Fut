@@ -419,11 +419,11 @@ class SPFAPI:
         df = self.get_1mk(s_str, e_str)
         date0 = df['dt'].iloc[-1].strftime('%Y-%m-%d')
         y_close = df['c'].iloc[-1]
-        utils.output_msg_log(f"✅ 成功取得{date0} 收盤價={prev_close}", self.logger, logging.INFO)  
+        utils.output_msg_log(f"✅ 成功取得{date0} 收盤價={y_close}", self.logger, logging.INFO)  
         return(y_close)
     def get_prev_reference():                                   # 取得參考價 (上一日結算價) 
-        y_ref_pri = self.contract.reference 
-        utils.output_msg_log(f"✅ 成功取得{date0} 參考價={y_ref_pri}", self.logger, logging.INFO)  
-        return(y_ref_pri)
+        y_refence = self.contract.reference 
+        utils.output_msg_log(f"✅ 成功取得{date0} 參考價={y_refence}", self.logger, logging.INFO)  
+        return(y_refence)
 
 #===========================================================================#

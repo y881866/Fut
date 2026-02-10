@@ -1034,9 +1034,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             ax_vol   = self.figure.add_axes([0.04, 0.35, 0.92, 0.14])  # 成交量            
             ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.45])  # K線
 
-            #ax_kline = self.figure.add_axes([0.04, 0.55, 0.92, 0.40])    # K線   (40%)
-            #ax_vol   = self.figure.add_axes([0.04, 0.40, 0.92, 0.14])    # 成交量 (14%)
-            #ax_macd  = self.figure.add_axes([0.04, 0.25, 0.92, 0.14])    # MACD  (14%)
+
 
 
             for ax in [ax_kline, ax_vol, ax_macd]:

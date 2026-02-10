@@ -138,7 +138,7 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T1_msg", msg0, {"color": "green"})
     if not spfapi.simu: 
-        utils.global_state.g_prev_settlement = spfapi.get_prev_reference()  # 實盤 取得參考價   
+        utils.global_state.g_prev_refence = spfapi.get_prev_refence()       # 實盤 取得昨日參考價   
     last_gui_update = t0.tm_0845 - datetime.timedelta(seconds=15)           # GUI更新節流  
     # 主循環
     while not utils.global_state.flg_close:

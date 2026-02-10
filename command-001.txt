@@ -1,1 +1,0 @@
-grep -l "T2_execute_signal\|T3_proc_callback\|T4_strategy_orb_v3\|T5_trading_gui\|Class_utils"  *.txt | wc -l

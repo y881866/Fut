@@ -1,0 +1,124 @@
+# ORB Strategy Backtrader Configuration
+# 小台指 Opening Range Breakout 策略配置
+
+# ========== 數據設定 ==========
+data:
+  db_path: '../data/fut01.db'    # 數據庫路徑（相對於 orb_backtrader 目錄）
+  table_name: 'MXF01K'           # 資料表名稱
+  start_date: '2023-01-01'       # 回測開始日期
+  end_date:   '2023-01-05'       # 回測結束日期
+
+# ========== 策略參數 ==========
+strategy:
+  # Opening Range 設定
+  or_start: '09:00'          # OR 開始時間
+  or_end: '09:30'            # OR 結束時間（取得 09:00-09:29 共 30 根）
+  or_min_range: 35           # OR 最小範圍（點）
+  or_max_range: 130          # OR 最大範圍（點）
+  
+  # 交易時段
+  trade_start: '09:31'       # 交易開始時間（可調參數）
+  trade_end:   '12:00'       # 交易結束時間
+  force_exit:  '13:00'       # 強制平倉時間
+  
+  # 停損設定
+  fixed_stop: 45             # 固定停損/點  (45最佳)  
+  ma_activation_bars: 15     # MA 停損啟動 K 棒數 (15最佳)
+  
+  # 自適應停損階段
+  adaptive_stop:
+    stage1_threshold: -20    # (最佳) 
+    stage1_ma: 10           
+    stage1_offset: -10
+    
+    stage2_threshold: 22     # (最佳)
+    stage2_ma: 15
+    stage2_offset: -15
+    
+    stage3_threshold: 35     # (最佳) 
+    stage3_ma: 20
+    stage3_offset: -20
+    
+    stage4_ma: 25            
+    stage4_offset: -55       # 原 -25
+  
+  # ========== 入場篩選條件 ==========
+  # 成交量篩選
+  volume_filter_enabled: false      # 先關閉，測試後再啟用
+  volume_ma_period: 60               # 成交量均線週期
+  volume_breakout_ratio: 1.10        # 突破時成交量倍數（基於實際數據）
+  or_avg_volume_min: 300             # OR 期間平均成交量最小值（10% 分位數）
+  
+  # 波動率篩選
+  volatility_filter_enabled: true    # 先關閉，測試後再啟用
+  atr_period: 14                     # ATR 週期
+  atr_min: 4                         # 最小 ATR（10% 分位數，實測數據）
+  atr_max: 16                        # 最大 ATR（90% 分位數，實測數據）
+  or_range_atr_min: 1.0              # OR 範圍最小值（基於實測 OR/ATR 比例）
+  or_range_atr_max: 15.0             # OR 範圍最大值（基於實測 OR/ATR 比例，40/5≈8, 120/5≈24）
+  
+  # 交易限制
+  max_trades_per_day: 1      # 單日最大交易次數
+
+# ========== 交易成本 ==========
+costs:
+  commission: 16             # 手續費（單邊）NTD
+  tax_rate: 0.00002         # 交易稅 0.002%
+  slippage: 1               # 滑價（點）
+
+# ========== 合約規格 ==========
+contract:
+  name: 'MXF'               # 小台指
+  multiplier: 50            # 每點價值 NTD
+  margin: 44500             # 當沖保證金 NTD
+  tick_size: 1              # 最小跳動（點）
+
+# ========== 回測設定 ==========
+backtest:
+  initial_cash: 1000000     # 初始資金 NTD
+
+# ========== 輸出設定 ==========
+output:
+  base_dir: './output'                      # 輸出根目錄
+  
+  # 日誌設定
+  log_to_file: true                         # 是否保存到文件
+  log_to_console: false                     # 是否輸出到終端（建議 false）
+  log_level: 'INFO'                         # DEBUG, INFO, WARNING, ERROR
+  log_dir: 'logs'                           # 日誌子目錄
+  log_name_format: 'backtest_{date}.log'   # 日誌文件名格式
+  
+  # 報告設定
+  report_dir: 'reports'                     # 報告子目錄
+  report_name_format: 'report_{date}.txt'  # 報告文件名格式
+  
+  # 交易記錄
+  trades_dir: 'trades'                      # 交易記錄子目錄
+  trades_csv: 'trades_{date}.csv'           # CSV 文件名
+  
+  # 圖表設定
+  charts_dir: 'charts'                      # 圖表子目錄
+  save_chart: false                         # 是否自動保存圖表
+
+# ========== 參數優化設定 ==========
+optimization:
+  enable: false             # 是否啟用優化
+  
+  # 優化目標
+  primary_metric: 'sharpe_ratio'    # 主要目標：夏普比率
+  sharpe_threshold: 2.5             # 夏普比率最低門檻
+  secondary_metric: 'total_pnl'     # 次要目標：總損益
+  
+  # 參數範圍
+  parameters:
+    fixed_stop: [45, 50, 55, 60, 65]
+    or_min_range: [30, 35, 40, 45, 50]
+    or_max_range: [100, 110, 120, 130, 140]
+    trade_start: ['09:30', '09:45', '10:00']
+  
+  # Walk-Forward 分析
+  walk_forward:
+    enable: true            # 是否啟用
+    train_period: 120       # 訓練期（天）
+    test_period: 40         # 測試期（天）
+    anchor: false           # false=滾動窗口, true=固定起點

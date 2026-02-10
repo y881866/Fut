@@ -115,7 +115,7 @@ def start_threads(spfapi, global_params,gui):  # 启动各个业务线程
         thread.join()
 
 def getdata_from_db(spfapi, d_str):    # 讀取數據表
-    utils.global_state.g_prev_settlement = spfapi.get_y_close(d_str)  # 取得 昨收價  
+    utils.global_state.g_prev_close = spfapi.get_y_close(d_str)  # 取得 昨日收盤價  
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'orb_backtrader', 'src'))
     from data_loader import load_data_from_db, create_data_feed
     db_path    = '/home/yar/Python/Fut/data/fut01.db'
