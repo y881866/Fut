@@ -211,7 +211,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             for field_id, config in row_fields:
                 if config.get("font") == "title":
                     continue
-                width = min(config.get("width", 180), 200)
+                width = min(config.get("width", 180), 380)
                 text_ctrl = wx.TextCtrl(
                     inner_panel, value="--",
                     style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE,
@@ -281,17 +281,13 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         try:
             # 轉換為 DataFrame
             df = pd.DataFrame(klines)
-            if not all(col in df.columns for col in ['ts', 'o', 'h', 'l', 'c', 'v']):
-                return
-            
-            df['datetime'] = pd.to_datetime(df['ts'], unit='ms')
-            df.set_index('datetime', inplace=True)
+            if not all(col in df.columns for col in ['t', 'o', 'h', 'l', 'c', 'v']):  return
+            df.set_index('t', inplace=True)
             df = df.rename(columns={'o': 'Open', 'h': 'High', 'l': 'Low', 'c': 'Close', 'v': 'Volume'})
             df = df[['Open', 'High', 'Low', 'Close', 'Volume']]
-            
             if len(df) > self.FIXED_KLINE_COUNT:
                 df = df.tail(self.FIXED_KLINE_COUNT)
-            
+           
             # 計算技術指標
             df['MA5'] = df['Close'].rolling(window=5).mean()
             df['MA10'] = df['Close'].rolling(window=10).mean()
@@ -299,19 +295,21 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             df['VOL_MA5'] = df['Volume'].rolling(window=5).mean()
             df['VOL_MA10'] = df['Volume'].rolling(window=10).mean()
             df['DIF'], df['DEA'], df['MACD'] = self.calculate_macd(df)
+            
             # 清除舊圖並創建子圖
-            self.figure.clear()         
+            self.figure.clear()
             # 面板高度分配（從下到上）：
             # - 時間標籤區:  0.00~0.19 (高度 0.19)
             # - MACD:      0.20~0.34 (高度 0.14)
             # - 成交量:     0.35~0.49 (高度 0.14)
-            # - K線:        0.50~0.95 (高度 0.45)
-            # - 頂部標題:    0.96~1.00 (高度 0.04)
+            # - K線:        0.50~0.94 (高度 0.44)
+            # - 頂部標題:    0.95~1.00 (高度 0.05)
 
-            ax_macd  = self.figure.add_axes([0.05, 0.20, 0.92, 0.14])  # MACD            
-            ax_vol   = self.figure.add_axes([0.05, 0.35, 0.92, 0.14])  # 成交量            
-            ax_kline = self.figure.add_axes([0.05, 0.50, 0.92, 0.45])  # K線
-            
+            ax_macd  = self.figure.add_axes([0.04, 0.20, 0.92, 0.14])  # MACD            
+            ax_vol   = self.figure.add_axes([0.04, 0.35, 0.92, 0.14])  # 成交量            
+            ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.44])  # K線
+
+
             for ax in [ax_kline, ax_vol, ax_macd]:
                 ax.set_facecolor(self.COLOR_BG)
             
@@ -362,12 +360,13 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             for i in range(len(df)):
                 dt = df.index[i]
                 # 08:45 開盤標記，或每 15 分鐘標記
-                if dt.minute % 15 == 0 or (dt.hour == 8 and dt.minute == 45):
+                if dt.minute % 30 == 0 or (dt.hour == 8 and dt.minute == 45):
                     tick_positions.append(i)
                     tick_labels.append(dt.strftime('%H:%M'))
-                # 整點格線（每小時 00 分）
-                if dt.minute == 0:
                     hour_line_positions.append(i)
+                # 整點格線（每小時 00 分）
+                #if dt.minute == 0:
+                #    hour_line_positions.append(i)
             
             # 繪製整點垂直格線（暗灰色）
             for ax in [ax_kline, ax_vol, ax_macd]:
@@ -386,8 +385,6 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             for ax in [ax_kline, ax_vol, ax_macd]:
                 ax.yaxis.tick_left()
                 ax.yaxis.set_label_position('left')
-                #ax.yaxis.tick_right()
-                #ax.yaxis.set_label_position('right')
                 ax.tick_params(axis='y', colors=self.COLOR_TEXT, labelsize=9)
                 ax.grid(True, linestyle=':', alpha=0.3, color=self.COLOR_GRID)
                 ax.set_axisbelow(True)
@@ -402,32 +399,42 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
                 ax_vol.set_ylim(0, df['Volume'].max() * 1.1)
                 macd_max = max(abs(df['MACD'].max()), abs(df['MACD'].min()), 
                               abs(df['DIF'].max()), abs(df['DIF'].min())) * 1.1
-                ax_macd.set_ylim(-macd_max, macd_max)
+                if abs(macd_max) < 0.001:  # 幾乎為零
+                    ax_macd.set_ylim(-1, 1)
+                else:
+                    ax_macd.set_ylim(-macd_max, macd_max)
             
             # ===== 10. 設定標題（含 O/H/L/持倉）=====
             latest = df.iloc[-1]
             first = df.iloc[0]
-            price_change = latest['Close'] - first['Open']
-            change_pct = (price_change / first['Open']) * 100 if first['Open'] > 0 else 0
+            y_pri = utils.global_state.g_prev_refence
+            price_change = latest['Close'] - y_pri
+            change_pct = (price_change / y_pri * 100) if y_pri > 0 else 0
             color = self.COLOR_UP if price_change >= 0 else self.COLOR_DOWN
             arrow = '▲' if price_change >= 0 else '▼'
-            
-            # 持倉狀態文字（使用純文字符號，避免 Emoji 相容性問題）
-            pos_display = {1: '[多單]', -1: '[空單]', 0: '[空倉]'}.get(self.current_position, '[空倉]')
-            
-            title = (f"最新:{latest['Close']:.0f} O:{latest['Open']:.0f} H:{latest['High']:.0f} L:{latest['Low']:.0f} "
-                    f"{arrow}{abs(price_change):.0f}({change_pct:+.2f}%) | "
-                    f"K線:{len(df)}/{self.FIXED_KLINE_COUNT} | {pos_display}")
+            pos0   = {1: '[多單]', -1: '[空單]', 0: '[空倉]'}.get(self.current_position, '[空倉]')
+            dt0    = df.index[-1].strftime('%Y-%m-%d %H:%M:%S')
+            open0  = f"{latest['Open']:6.0f}/{first['Open']:6.0f}"
+            high0  = f"{latest['High']:6.0f}/{df['High'].max():6.0f}"
+            low0   = f"{latest['Low']:6.0f}/{df['Low'].min():6.0f}"
+            close0 = f"{latest['Close']:6.0f}"
+            vol0   = f"{latest['Volume']:.0f}/{df['Volume'].sum():.0f}"
+            #kk0    = f"{len(df)}/{self.FIXED_KLINE_COUNT}"
+            diff0  = f"{arrow}{abs(price_change):.0f}({change_pct:+.2f}%)"
+            title  = (f" {dt0}      C:{close0} {diff0}       O:{open0}  H:{high0}  L:{low0}  V:{vol0}  pC:{y_pri} | POS:{pos0}")
             ax_kline.set_title(title, fontsize=11, color=color, loc='left', pad=8, fontweight='bold')
             
             # 圖例
             if ax_kline.get_legend_handles_labels()[1]:  # 有標籤
                 ax_kline.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=6)
+    
             if ax_vol.get_legend_handles_labels()[1]:
-                ax_vol.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',   edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=2)
+                ax_vol.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=2)
+
             if ax_macd.get_legend_handles_labels()[1]:
-                ax_macd.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E',  edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=2)
-            
+                ax_macd.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=2)
+
+
             # Y 軸標籤
             ax_vol.set_ylabel('Vol', fontsize=8, color=self.COLOR_TEXT)
             ax_macd.set_ylabel('MACD', fontsize=8, color=self.COLOR_TEXT)
@@ -537,7 +544,8 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         except Exception as e:
             self.logger.warning(f"K線圖更新失敗: {e}")
     def update_datetime_display(self, event):                       # 更新日期時間顯示
-        now = datetime.datetime.now()
+        #now = datetime.datetime.now()
+        now = utils.global_state.g_latest_tick_dt0
         self.date_label.SetLabel(now.strftime("%Y/%m/%d"))
         self.time_label.SetLabel(now.strftime("%H:%M:%S"))
         if now.second % 2 == 0:
@@ -642,7 +650,6 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
 # 測試代碼
 if __name__ == "__main__":
     import random
-    
     def generate_test_klines(count=300):
         klines = []
         base_price = 20000
@@ -657,16 +664,13 @@ if __name__ == "__main__":
             klines.append({'ts': int(kline_time.timestamp() * 1000), 'o': o, 'h': h, 'l': l, 'c': c, 'v': v})
             base_price = c
         return klines
-    
     app = wx.App()
     test_klines = generate_test_klines()
     for k in test_klines:
         utils.global_state.gui_kline_append(k)
     utils.global_state.symbol = "MXF202602"
-    utils.global_state.g_position = 1  # 測試多單
-    
-    gui = TradingGUI(None, title="T5 測試 - 專業K線圖", auto_close_seconds=0)
-    
+    utils.global_state.g_position = 1  # 測試多單  
+    gui = TradingGUI(None, title="T5 測試 - 專業K線圖", auto_close_seconds=0)    
     # 測試 OR 區間和停損線
     gui.set_or_range(20050, 19950)
     gui.set_stop_loss(19900)

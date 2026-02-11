@@ -1,24 +1,28 @@
+# 名稱:         T4_strategy_orb_v3.py T4策略模块（ORB + 自適應停損 實盤版 v3）
 # 功能:         實現ORB開盤區間突破策略，搭配自適應MA動態移動停損
 # 版本:         _01:2026/01/22 (基於orb_strategy_v3.py移植，整合自適應停損邏輯)
 # 版本:         _02:2026/02/05 (配合 T2 v2.0 新信號格式)
-# 版本:         _03:2026/02/07 (重大修正：移除本地position，統一讀取g_position)
-#                             (新增：等待持倉確認機制、緊急標記處理、LINE通知預留)
-# -------------------------------------------------------------------------#
-# 架構原則：
-#   - T4 只能【讀取】g_position，不能修改
-#   - 持倉更新統一由 T3 處理（實盤+模擬盤）
-#   - 開倉後需等待 g_position 確認（10秒超時）
-#   - 平倉後需等待 g_position 確認（15秒超時，失敗重試3次）
-#   - 平倉確認失敗啟動緊急標記，停止所有交易
-# -------------------------------------------------------------------------#
-# 信號格式：
+# 版本:         _03:2026/02/09 (誤刪後 補回)
+# 策略邏輯:
+#   1. 開盤區間(OR): 09:00-09:29 計算30分鐘內的最高價/最低價
+#   2. 進場條件: 09:30-12:00 期間，前一根K線收盤價突破OR高點做多/突破OR低點做空
+#   3. 出場條件: 自適應MA停損 或 13:00強制平倉
+#   4. 當日最大交易次數可配置
+# 自適應停損邏輯:
+#   - 前15根K棒: 固定停損 55點
+#   - 虧損 > 5點: MA10 + offset(-5)
+#   - 獲利 < 15點: MA15 + offset(-12)
+#   - 獲利 < 30點: MA20 + offset(-15)
+#   - 獲利 >= 30點: MA20 + offset(-18) 
+# --------------------------------------------------------------------------#
+# 新信號格式（配合 T2 v2.0）:
 # {
 #     "action": "open_long" / "open_short" / "close",
 #     "price": 14230,
 #     "reason": "OR突破做多" / "止盈" / "止損" / "收盤清倉",
 #     "timestamp": 1707123456000
 # }
-# -------------------------------------------------------------------------#
+# --------------------------------------------------------------------------#
 import logging
 import time
 import queue
@@ -26,35 +30,25 @@ import datetime
 import numpy as np
 import pandas as pd
 import Class_utils as utils
+# --------------------------------------------------------------------------#
 import os
 import yaml
-
-# ==========================================================================#
-# 等待持倉確認 超時設定
-# ==========================================================================#
-OPEN_CONFIRM_TIMEOUT = 10    # 開倉確認超時（秒）
-CLOSE_CONFIRM_TIMEOUT = 15   # 平倉確認超時（秒）
-CLOSE_RETRY_MAX = 3          # 平倉重試次數
-
-# ==========================================================================#
+# --------------------------------------------------------------------------#
 # ORB策略參數類 - 從 config.yaml 讀取
-# ==========================================================================#
 class ORBParams:
-    def __init__(self, logger=None):
-        if logger is None:
-            logger = logging.getLogger(__name__)
+    def __init__(self,logger=None):         # 初始化策略參數
+        # ========== 預設值 ==========
+        if logger is None : logger = logging.getLogger(__name__)
         self.logger = logger
-        
-        # ===== 預設值 =====
         # OR 設定
         self.or_start_time = "09:00"
         self.or_end_time = "09:29"
         self.or_period = 30
-        self.or_min_range = 40
-        self.or_max_range = 120
+        self.or_min_range = 35
+        self.or_max_range = 130
         # 交易時段
-        self.trade_start = "09:30"
-        self.trade_end = "12:00"
+        self.trade_start = "09:31"
+        self.trade_end = "13:00"
         self.force_exit_time = "13:00"
         # 停損設定
         self.fixed_stop = 55
@@ -79,19 +73,35 @@ class ORBParams:
         self.volume_multiplier = 1.2
         self.or_avg_volume_min = 100
         self.volatility_filter_enabled = False
-        # 交易成本
-        self.commission = 16      
-        self.tax_rate = 0.00002   
-        self.slippage = 2         
-        # 合約規格
-        self.multiplier = 50      
-        self.margin = 44500       
-        
-        # 載入 config.yaml
+        # 載入 config.yaml 
         self._load_from_yaml()
-        self._print_params()
 
-    def _load_from_yaml(self):
+    def _print_params(self):                # 輸出當前參數設定
+        lines = [
+            "=" * 60,
+            "ORB 策略參數 (v3)",
+            "=" * 60,
+            f"  OR 時間: {self.or_start_time} ~ {self.or_end_time}",
+            f"  OR 範圍: {self.or_min_range} ~ {self.or_max_range} 點",
+            f"  交易時段: {self.trade_start} ~ {self.trade_end}",
+            f"  強制平倉: {self.force_exit_time}",
+            f"  固定停損: {self.fixed_stop} 點",
+            f"  MA啟動: {self.ma_activation_bars} 根後",
+            "  自適應停損:",
+            f"    Stage1: 虧損>{-self.stage1_threshold}點 → MA{self.stage1_ma} + {self.stage1_offset}",
+            f"    Stage2: 獲利<{self.stage2_threshold}點 → MA{self.stage2_ma} + {self.stage2_offset}",
+            f"    Stage3: 獲利<{self.stage3_threshold}點 → MA{self.stage3_ma} + {self.stage3_offset}",
+            f"    Stage4: 獲利>={self.stage3_threshold}點 → MA{self.stage4_ma} + {self.stage4_offset}",
+            f"  每日交易: {self.max_trades_per_day} 次",
+            f"  滑點: {self.slippage} 點",
+            f"  成交量篩選: {'啟用' if self.volume_filter_enabled else '停用'}",
+            f"  波動率篩選: {'啟用' if self.volatility_filter_enabled else '停用'}",
+            "=" * 60,
+        ]
+        for line in lines:
+            utils.output_msg_log(line, self.logger)
+
+    def _load_from_yaml(self):              # 從 YAML 檔案載入參數
         config_path = os.path.join(os.path.dirname(__file__), 'config.yaml')
         msg0 = ""
         try:
@@ -100,9 +110,8 @@ class ORBParams:
             if not config or 'strategy' not in config:
                 return
             strategy = config['strategy']
-            
-            # OR 設定
-            if 'or_start'     in strategy: self.or_start_time = strategy['or_start']
+            # ===== OR 設定 =====
+            if 'or_start'     in strategy: self.or_start_time = strategy['or_start']                        
             if 'or_end'       in strategy: self.or_end_time = strategy['or_end']
             if 'or_min_range' in strategy: self.or_min_range = strategy['or_min_range']
             if 'or_max_range' in strategy: self.or_max_range = strategy['or_max_range']
@@ -607,7 +616,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
         if time.time() - last_heartbeat >= 300: # 300
             t_str=utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
             msg0 =  msg0 = f"💓 T4運行中({t_str})...|階段2:策略運行中|交易:{orb.trade_start}~{orb.trade_end}"
-            utils.output_msg_log(msg0, logger)
+            #utils.output_msg_log(msg0, logger)
             utils.global_state.update_specific_field("T4_msg1", msg0 )  
             last_heartbeat = time.time()
         try:
@@ -622,6 +631,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
             # --- 強制平倉時間檢查 --------------------------------------------------#
             if current_pos != 0 and kline_time >= force_exit:
                 exit_price = kline['c']
+                bs = 'sell' if (current_pos == 1)  else 'buy'
                 if entry_price:
                     pnl_points = (exit_price - entry_price) if current_pos == 1 else (entry_price - exit_price)
                     daily_pnl_points += pnl_points
@@ -643,6 +653,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                     msg0 = f"✅已平倉|{get_position_str()}@{exit_price}"
                     utils.output_msg_log(msg0, logger)
                     utils.global_state.update_specific_field("T4_msg4", msg+msg0, {"color": "blue"})
+                    gui.add_trade_marker(current_kline_index , exit_price, bs)
                 break       # 結束 T4
                 #continue
             history_klines.append(kline)
@@ -678,7 +689,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                             utils.global_state.update_specific_field("T4_msg3", msg+msg0, {"color": "blue"})
                             gui.set_stop_loss(trailing_stop)
                             bs = 'buy' if (action == "open_long") else 'sell'
-                            gui.add_trade_marker(entry_bar_index , entry_price, bs)
+                            gui.add_trade_marker(current_kline_index, entry_price, bs)
             # --- 有持倉:更新自適應停損並檢查出場 -----------------------------------#
             elif current_pos != 0 and entry_price is not None:
                 bars_held = current_kline_index - entry_bar_index if entry_bar_index else 0
@@ -713,11 +724,13 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                         trailing_stop = new_stop
                         stop_type = new_stop_type
                         utils.global_state.update_specific_field("T4_msg2", f"止損:{trailing_stop:.0f} | {stop_type} | 獲利:{current_profit:.0f} | 最高:{max_profit:.0f}")
+                        gui.set_stop_loss(trailing_stop)
                 else:
                     if trailing_stop is None or new_stop < trailing_stop:
                         trailing_stop = new_stop
                         stop_type = new_stop_type
                         utils.global_state.update_specific_field("T4_msg2", f"止損:{trailing_stop:.0f} | {stop_type} | 獲利:{current_profit:.0f} | 最高:{max_profit:.0f}")
+                        gui.set_stop_loss(trailing_stop)
                 # 檢查止損觸發
                 exit_price = None
                 exit_reason = None
@@ -730,6 +743,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                         exit_price = int(round(trailing_stop + orb.slippage,1))
                         exit_reason = stop_type
                 # 執行平倉
+                bs = 'sell' if (current_pos == 1)  else 'buy'
                 if exit_price is not None:
                     pnl_points = (exit_price - entry_price) if current_pos == 1 else (entry_price - exit_price)
                     daily_pnl_points += pnl_points
@@ -746,7 +760,6 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                     })
                     # 顯示結果
                     result_icon = "+" if pnl_points > 0 else ""
-                    #msg0 = f"平倉 | {exit_reason} | {get_position_str()} | {result_icon}{pnl_points:.1f}點"
                     # 判斷平倉原因
                     reason = "止盈" if pnl_points > 0 else "止損" 
                     msg = msg0 = f"信號:{exit_reason}|出場:{exit_price}"
@@ -760,8 +773,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                         msg0 = f"✅已平倉|{get_position_str()}@{exit_price}"
                         utils.output_msg_log(msg0, logger)
                         utils.global_state.update_specific_field("T4_msg4", msg+msg0, {"color": "blue"})
-                        bs = 'sell' if (current_pos == 1)  else 'buy'
-                        gui.add_trade_marker(entry_bar_index , exit_price, bs)
+                        gui.add_trade_marker(current_kline_index , exit_price, bs)
                     break   # 結束 T4
                                     
         except Exception as e:
@@ -802,7 +814,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
     else:
         avg_price = total_entry_price / trade_count_today if trade_count_today > 0 else 0
         pnl_ntd = orb.calc_pnl_ntd(daily_pnl_points, trade_count_today, avg_price)
-        msg0 = f"🛑 T4線程結束 | {trade_count_today}筆 | {daily_pnl_points:.1f}點 | {pnl_ntd:.0f} NTD"
+        msg0 = f"🛑T4 線程結束 | {trade_count_today}筆 | {daily_pnl_points:.1f}點 | {pnl_ntd:.0f} NTD"
     
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T4_msg1", msg0, {"color": "red" if utils.global_state.emergency_flag else "gray"})

@@ -28,15 +28,16 @@ DISPLAY_CONFIG = {
     "T2_mg3": {"panel":"left", "section":"交易區", "row":3, "col":0, "label":"下單", "color":"blue",  "width":380},
     
     # ========== T3:回報處理 ==========
-    "T3_msg": {"panel":"left", "section":"回報區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
-    "T3_ord": {"panel":"left", "section":"回報區", "row":2, "col":0, "label":"委託", "color":"blue" , "width":380},
-    "T3_trd": {"panel":"left", "section":"回報區", "row":3, "col":0, "label":"成交", "color":"red",   "width":380},
+    "T3_mg1": {"panel":"left", "section":"回報區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
+    "T3_mg2": {"panel":"left", "section":"回報區", "row":2, "col":0, "label":"狀態", "color":"orange","width":380},
+    "T3_ord": {"panel":"left", "section":"回報區", "row":3, "col":0, "label":"委託", "color":"blue" , "width":380},
+    "T3_trd": {"panel":"left", "section":"回報區", "row":4, "col":0, "label":"成交", "color":"red",   "width":380},
     
     # ========== T4:策略訊號 ==========
     "T4_mg1": {"panel":"left", "section":"策略區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
-    "T4_ms2": {"panel":"left", "section":"策略區", "row":2, "col":0, "label":"訊息", "color":"orange","width":380},
+    "T4_mg2": {"panel":"left", "section":"策略區", "row":2, "col":0, "label":"訊息", "color":"orange","width":380},
     "T4_mg3": {"panel":"left", "section":"策略區", "row":3, "col":0, "label":"信號", "color":"blue",  "width":380},
-    "T4_mg4": {"panel":"left", "section":"策略區", "row":3, "col":0, "label":"止損", "color":"blue",  "width":380},
+    "T4_mg4": {"panel":"left", "section":"策略區", "row":4, "col":0, "label":"止損", "color":"blue",  "width":380},
 }
 
 # 分區標題對映
@@ -74,28 +75,21 @@ FONT_CONFIG = {
 # --------------------------------------------------------------------------#
 # 輔助函數
 
-def get_field_config(field_id):
-    """獲取欄位配置"""
+def get_field_config(field_id):         # 獲取欄位配置"
     return DISPLAY_CONFIG.get(field_id, {})
-
-def get_section_fields(section_name):
-    """獲取指定分區的所有欄位"""
+def get_section_fields(section_name):   # 獲取指定分區的所有欄位
     fields = []
     for field_id, config in DISPLAY_CONFIG.items():
         if config.get("section") == section_name:
             fields.append((field_id, config))
     return fields
-
-def get_panel_fields(panel_name):
-    """獲取指定面板的所有欄位"""
+def get_panel_fields(panel_name):       # 獲取指定面板的所有欄位
     fields = []
     for field_id, config in DISPLAY_CONFIG.items():
         if config.get("panel") == panel_name:
             fields.append((field_id, config))
     return fields
-
-def get_all_field_ids():
-    """獲取所有欄位ID列表"""
+def get_all_field_ids():                # 獲取所有欄位ID列表
     return list(DISPLAY_CONFIG.keys())
 
 # --------------------------------------------------------------------------#

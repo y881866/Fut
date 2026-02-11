@@ -1,16 +1,16 @@
 # 名稱:         T2_execute_signal.py
 # 功能:         T2 交易執行模組（精簡版）
 # 職責:         收信號 → 執行下單（不負責持倉管理）
-# 版本:         v2.0 2026/02/05 重寫精簡
-# 版本:         v2.1 2026/02/07 模擬盤產生模擬成交回報，統一由T3更新持倉
+# 版本:         _01 2026/02/05 重寫精簡
+# 版本:         _02 2026/02/07 模擬盤產生模擬成交回報，統一由T3更新持倉
+# 版本:         _03:2026/02/11 誤刪後 重建
 # -------------------------------------------------------------------------#
-# 信號格式：
-# {
-#     "action": "open_long" / "open_short" / "close",
-#     "price": 14230,
-#     "reason": "OR突破做多" / "止盈" / "止損" / "收盤清倉",
-#     "timestamp": 1707123456000
-# }
+# 信號格式： {
+#           "action": "open_long" / "open_short" / "close",
+#           "price": 14230,
+#           "reason": "OR突破做多" / "止盈" / "止損" / "收盤清倉",
+#           "timestamp": 1707123456000
+#           }
 # -------------------------------------------------------------------------#
 import logging
 import time
@@ -19,23 +19,14 @@ import datetime
 import Class_utils as utils
 
 def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單（精簡版）    
-    # 初始化 
     logger = logging.getLogger('T2_PROC')
     t2_params = global_params.t2
     CONTRACT_CODE = spfapi.code
     TRADE_HAND = t2_params.min_trade_volume
     REQUIRED_MARGIN = 100000 * TRADE_HAND
-    # 輔助函數 ---------------------------------------------------------#
-    def update_gui(msg, color="green"):
-        utils.global_state.update_specific_field("T2_msg", msg, {"color": color})
-    
-    def update_last_action(action_text):
-        utils.global_state.update_specific_field("T2_last", action_text)
-    
-    def get_position():
-        with utils.global_state.g_position_lock:
-            return utils.global_state.g_position
-    
+    # 輔助函數 ---------------------------------------------------------#   
+    def get_position():                             # 取得持倉狀況
+        return utils.global_state.g_position
     def check_margin():                             # 檢查保證金（僅實盤）
         if spfapi.simu:   return True
         account = spfapi.get_account()
@@ -47,9 +38,7 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
             utils.output_msg_log(f"保證金不足 | 需:{REQUIRED_MARGIN} 可用:{available}", logger, logging.WARNING)
             return False
         return True
-    
-    def generate_simulated_trade(bs, price):
-        """產生模擬成交回報，放入 trade_que 讓 T3 處理"""
+    def generate_simulated_trade(bs, price):        # 產生模擬成交回報，放入 trade_que 讓 T3 處理
         fake_trade = {
             'bs': bs,
             'code': CONTRACT_CODE,
@@ -59,16 +48,11 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
         }
         spfapi.trade_que.put(fake_trade)
         utils.output_msg_log(f"[模擬] 產生模擬成交回報 | {bs} @ {price}", logger)
-    
-    def execute_order(action, price):
-        """
-        執行下單
-        action: open_long / open_short / close
-        price: 執行價格
-        回傳: True=下單成功, False=下單失敗
-        """
+    def execute_order(action, price):               # 執行下單
+        # action: open_long / open_short / close
+        # price: 執行價格
+        # 回傳: True=下單成功, False=下單失敗
         current_pos = get_position()
-        
         # 決定買賣方向
         if action == "open_long":
             bs = "B"
@@ -79,7 +63,6 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
         else:
             utils.output_msg_log(f"未知動作: {action}", logger, logging.ERROR)
             return False
-        
         # 執行下單
         if spfapi.simu:
             # 模擬盤：產生模擬成交回報，由 T3 統一更新持倉
@@ -95,12 +78,11 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
             else:
                 utils.output_msg_log(f"[實盤] 下單失敗 | {action} @ {price:.0f}", logger, logging.ERROR)
                 return False
-
     def process_signal(signal,mmm):                 # 處理信號
         action = signal.get("action")
         price  = signal.get("price", 0)
         reason = signal.get("reason", "")
-        t_str  = (signal.get("timestamp", 0)/1000).strftime("%H:%M:%S")
+        #t_str  = (signal.get("timestamp", 0)/1000).strftime("%H:%M:%S")
         # 檢查緊急標記
         if utils.global_state.emergency_flag:
             utils.output_msg_log("緊急標記啟動中，跳過信號", logger, logging.WARNING)
@@ -116,7 +98,9 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
                 utils.output_msg_log(f"已有持倉({current_pos})，跳過開倉", logger, logging.WARNING)
                 return False
             if not check_margin():
-                update_gui("保證金不足", "red")
+                msg0 = f"❌ 保證金不足"
+                utils.output_msg_log(msg0, logger)
+                utils.global_state.update_specific_field("T2_mg1", msg0, {"color": "red"})
                 return False
         # 平倉前檢查
         if action == "close":
@@ -143,11 +127,12 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
             utils.output_msg_log(msg0, logger,logging.ERROR)
             utils.global_state.update_specific_field(field, msg0)       
         return success
-    # --- 主循環 -----------------------------------------------------------#
-    msg0 = f"✅ T2啟動中({utils.dt_str()})等待T4交易信號...|合約:{CONTRACT_CODE} 手數:{TRADE_HAND}"                  
+    # 主循環 -----------------------------------------------------------#
+    t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
+    msg0 = f"✅ T2啟動中({t_str})等待T4交易信號...|合約:{CONTRACT_CODE} 手數:{TRADE_HAND}"                  
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T2_mg1", msg0)
-    last_heartbeat = time.time()        # 心跳日志计数器（每5分钟记录一次）
+    last_heartbeat = time.time()                    # 心跳日志计数器（每5分钟记录一次）
     while not utils.global_state.flg_close:
         try:
             try:
@@ -155,7 +140,8 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
                 utils.global_state.q_t4_to_t2.task_done()
             except queue.Empty:
                 if time.time() - last_heartbeat >= 300:         # 心跳日誌（每 5 分鐘）
-                    msg0 = f"💓 T2運行中({utils.dt_str()})等待T4交易信號..."
+                    t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
+                    msg0 = f"💓 T2運行中({t_str})等待T4交易信號..."
                     #utils.output_msg_log(msg0, logger)
                     utils.global_state.update_specific_field("T2_mg1", msg0)
                     last_heartbeat = time.time()
@@ -164,7 +150,8 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
             action = signal.get("action")
             reason = signal.get("reason", "")
             price  = signal.get("price", 0)
-            t_str  = (signal.get("timestamp", 0)/1000).strftime("%H:%M:%S") 
+            #t_str  = (signal.get("timestamp", 0)/1000).strftime("%H:%M:%S")
+            t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S') 
             mmm = f"|{action} |@{price:.0f} |{reason} |{t_str} "
             msg0 = f"📨 T2收到信號 {mmm} "
             utils.output_msg_log(msg0, logger)
@@ -177,6 +164,7 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
             utils.global_state.update_specific_field("T2_mg1", msg0)
             time.sleep(3)
     # 結束
-    msg0 = f"🛑 T2線程結束{utils.dt_str()}"
+    t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
+    msg0 = f"🛑 T2線程結束{t_str}"
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T2_mg1", msg0)

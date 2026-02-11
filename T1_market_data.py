@@ -8,6 +8,7 @@
 #              _07:2026/01/07 (除錯 加入t_dequ.append(tick0))
 #              _08:2026/01/20 (重寫proc_tick函數，修正K線生成邏輯)
 #              _09:2026/02/04 (增加回補K線功能)
+# 版本:         _10:2026/02/11 註記 (幸運未被刪除)
 import logging
 import collections
 import datetime
@@ -58,7 +59,6 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
             # 無tick也無前一根K線：無法生成
             return None
         return kline
-
     def flush_kline(minute_end_time, ticks, prev_close):    # 輸出K線到隊列並更新狀態
         # Returns:  新的 last_close_price
         nonlocal last_kline
@@ -85,7 +85,6 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
                 utils.output_msg_log(f"⚠️ q_kline放入超時", logger, logging.WARNING)
         last_kline = kline.copy()
         return kline['c']  # 返回新的收盤價
-
     def process_minute_transition(dt0, tick_buffer, current_minute_end, last_close_price):
         # 處理分鐘切換：可能需要生成多根K線（處理跳空情況）
         # Args:
@@ -107,12 +106,11 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
             if utils.global_state.flg_close:
                 break
         return current_minute_end, new_close
-
     # --- 初始化 -------------------------------------------------------------#    
-    t_str=utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
+    t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
     msg0=f"✅ T1啟動中({t_str})..."
     utils.output_msg_log(msg0, logger)
-    utils.global_state.update_specific_field("T1_msg", msg0)
+    utils.global_state.update_specific_field("T1_mg1", msg0)
     t1 = global_params.t1
     t0 = global_params.t0
     logger = logging.getLogger('T1_PROC')
@@ -136,7 +134,7 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
     t_str1=(current_minute_end - datetime.timedelta(minutes=1)).strftime('%H:%M:%S')
     msg0 = f"✅ T1運行中({t_str})... | 首根K線:{t_str1}"                    # 對齊到下一分鐘整點
     utils.output_msg_log(msg0, logger)
-    utils.global_state.update_specific_field("T1_msg", msg0, {"color": "green"})
+    utils.global_state.update_specific_field("T1_mg1", msg0, {"color": "green"})
     if not spfapi.simu: 
         utils.global_state.g_prev_refence = spfapi.get_prev_refence()       # 實盤 取得昨日參考價   
     last_gui_update = t0.tm_0845 - datetime.timedelta(seconds=15)           # GUI更新節流  
@@ -145,6 +143,7 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
         try:
             # 從tick隊列獲取數據
             tick0 = spfapi.t_que.get(block=True, timeout=0.1)
+            #print(tick0)
             dt0, pri0, qty0 = tick0     # dt0 是 datetime.datetime
             # 更新統計
             tick_count += 1
@@ -153,20 +152,21 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
             # 更新全局最新tick（供T4使用）
             utils.global_state.g_latest_tick_dt0 = dt0
             utils.global_state.g_latest_tick_price = pri0
-            if pri0 > tils.global_state.g_latest_tick_pri_h :  tils.global_state.g_latest_tick_pri_h = pri0 
-            if pri0 < tils.global_state.g_latest_tick_pri_l :  tils.global_state.g_latest_tick_pri_l = pri0 
+            if pri0 > utils.global_state.g_latest_tick_pri_h :  utils.global_state.g_latest_tick_pri_h = pri0 
+            if pri0 < utils.global_state.g_latest_tick_pri_l :  utils.global_state.g_latest_tick_pri_l = pri0 
             # 檢查是否跨分鐘
             if dt0 >= current_minute_end:
                 # 跨分鐘：處理分鐘切換
                 current_minute_end, last_close_price = process_minute_transition(dt0, tick_buffer, current_minute_end, last_close_price)
                 qty_minute = qty0  # 重置分鐘成交量
-                utils.global_state.update_specific_field("T1_msg0", f"💓 T1運行中({dt0.strftime('%H:%M:%S')})...")
+                t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
+                utils.global_state.update_specific_field("T1_mg1", f"💓 T1運行中({t_str})...")
             # 將tick加入當前分鐘緩衝區
             tick_buffer.append((dt0, pri0, qty0))
             # GUI更新（每秒最多更新一次）
             if dt0 - last_gui_update >= datetime.timedelta(seconds=1):
-                utils.global_state.update_specific_field("T1_msg1", f"pri:{pri0:>6}   Vol:{qty_minute:>6}")
-                utils.global_state.update_specific_field("T1_msg2", f"tks:{tick_count:>6}   que:{utils.global_state.q_kline.qsize():>6}")
+                utils.global_state.update_specific_field("T1_pri", f"pri:{pri0:>6}   Vol:{qty_minute:>6}")
+                utils.global_state.update_specific_field("T1_tik", f"tks:{tick_count:>6}   que:{utils.global_state.q_kline.qsize():>6}")
                 last_gui_update = dt0
         except queue.Empty:
             # 隊列空時，檢查是否需要補全K線（長時間無tick）
@@ -177,7 +177,7 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
                 current_minute_end, last_close_price = process_minute_transition(now, tick_buffer, current_minute_end, last_close_price)
             continue
         except Exception as e:
-            utils.global_state.update_specific_field("T1_msg0", f"錯誤: {str(e)[:20]}", {"color": "red", "blink": True})
+            utils.global_state.update_specific_field("T1_mg1", f"錯誤: {str(e)[:20]}", {"color": "red", "blink": True})
             utils.output_msg_log(f"❌ T1異常：{e}", logger, logging.ERROR)
             import traceback
             traceback.print_exc()
@@ -185,7 +185,7 @@ def T1_get_market_data(spfapi, global_params):  # T1主函數：即時行情tick
     # 收盤處理：輸出最後一根K線
     if tick_buffer:
         flush_kline(current_minute_end, tick_buffer, last_close_price)
-    t1_msg = f"📌 T1 收盤 | 總tick:{tick_count} | 總成交量:{qty_total} | q_kline:{utils.global_state.q_kline.qsize()}條"
-    utils.global_state.update_specific_field("T1_msg0", t1_msg, {"color": "gray"})
-    utils.output_msg_log(t1_msg, logger, logging.INFO)
+    msg0 = f"📌 T1 收盤 | 總tick:{tick_count} | 總成交量:{qty_total} | q_kline:{utils.global_state.q_kline.qsize()}條"
+    utils.global_state.update_specific_field("T1_mg1", msg0, {"color": "gray"})
+    utils.output_msg_log(msg0, logger)
     return

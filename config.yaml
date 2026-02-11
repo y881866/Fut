@@ -14,7 +14,7 @@ strategy:
   or_start: '09:00'          # OR 開始時間
   or_end: '09:30'            # OR 結束時間（取得 09:00-09:29 共 30 根）
   or_min_range: 35           # OR 最小範圍（點）
-  or_max_range: 130          # OR 最大範圍（點）
+  or_max_range: 155          # OR 最大範圍（點） # 130
   
   # 交易時段
   trade_start: '09:31'       # 交易開始時間（可調參數）
@@ -39,7 +39,7 @@ strategy:
     stage3_ma: 20
     stage3_offset: -20
     
-    stage4_ma: 25            
+    stage4_ma: 20            
     stage4_offset: -55       # 原 -25
   
   # ========== 入場篩選條件 ==========

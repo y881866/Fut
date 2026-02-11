@@ -11,18 +11,22 @@ import datetime
 import time
 import sqlite3
 from typing import Iterator 
+logger = logging.getLogger('Utils  ')
 # --------------------------------------------------------------------------#
 # 02. 全局统一参数类（T1-T4所有参数集中管理）
 class GlobalParams:
     # 全局参数主类：嵌套各阶段子参数类，统一管理+阶段隔离
     def __init__(self):
-        self.t0= self.T0Params()   # T0：主程序/GUI/時間常數 
+        self.t0 = self.T0Params()  # T0：主程序/GUI/時間常數 
         self.t1 = self.T1Params()  # T1：K线生成阶段参数      
         self.t2 = self.T2Params()  # T2：信号执行阶段参数
         self.t4 = self.T4Params()  # T4：策略核心阶段参数
     class T0Params:  # 嵌套子类：T0阶段参数（時間常數）
-        def __init__(self):
-            self.today   = datetime.datetime.now().date()
+        def __init__(self,dt=None):
+            if dt is None : 
+                self.today = datetime.datetime.now().date()
+            else:
+                self.today = dt.date()
             self.tm_0840 = datetime.datetime.combine(self.today, datetime.time(8, 40, 0))
             self.tm_0845 = datetime.datetime.combine(self.today, datetime.time(8, 45, 0))
             self.tm_1345 = datetime.datetime.combine(self.today, datetime.time(13, 45, 0))
@@ -115,13 +119,11 @@ class GlobalState:
         # 行情数据相关变量（第三批封装）
         self._g_prev_refence    = 0                      # 昨日結算價 
         self._g_prev_close      = 0                      # 昨日收盤價 
-        self._g_latest_tick_dt0 = 0                      # 最新Tick时间（datetime.datetime 毫秒）
+        self._g_latest_tick_dt0 = datetime.datetime.now()# 最新Tick时间（datetime.datetime 秒）
         self._g_latest_tick_price = 0                    # 最新Tick价格
         self._g_tick_lock = threading.Lock()             # 行情数据锁：保护上面2个变量的读写一致性
         self._g_latest_tick_pri_h = 0                    # 當日最低价格
         self._g_latest_tick_pri_l = 99999                # 當日最高价格
-
-
         # 存储K线数据的DataFrame (未用)
         self._m_df = pd.DataFrame(columns=['ts', 'o', 'h', 'l', 'c', 'v'], dtype='int64')
         self._m_df[['o', 'h', 'l', 'c', 'v']] = self._m_df[['o', 'h', 'l', 'c', 'v']].astype('int32')
@@ -130,8 +132,8 @@ class GlobalState:
         # GUI K線歷史存儲 
         self._gui_kline = []                            # 存儲所有日盤K線（300根）
         self._gui_kline_lock = threading.RLock()        # K線數據鎖（使用RLock更安全）
-    
-    def update_specific_field(self, field_id, value, style=None): # 更新特定字段的值到GUI
+    # -------------------------------------------------------------------------------------------------    
+    def update_specific_field(self, field_id, value, style=None):   # 更新特定字段的值到GUI
         # 参数：
         #- field_id: 字段ID，对应config_display.py中的键
         #- value: 要显示的值（会自动转为字符串）
@@ -157,6 +159,7 @@ class GlobalState:
                 return True
             except:
                 return False
+
     # 控制变量的属性访问器
     @property
     def emergency_flag(self):
@@ -257,9 +260,6 @@ class GlobalState:
     @g_latest_tick_dt0.setter
     def g_latest_tick_dt0(self, value):
         with self._g_tick_lock:
-            # 确保时间戳为非负整数
-            if not isinstance(value, int) or value < 0:
-                raise ValueError(f"时间戳必须是非负整数，当前值: {value}")
             self._g_latest_tick_dt0 = value
 
     @property
@@ -371,7 +371,7 @@ def date_range(start_date: datetime.date | datetime.datetime, end_date: datetime
     while start_date <= end_date:
         yield start_date
         start_date += delta
-def check_table_exists(db_path: str, table_name: str) -> bool:                                  # 检查SQLite数据库中指定的表是否存在
+def check_table_exists(db_path: str, table_name: str) -> bool:              # 检查SQLite数据库中指定的表是否存在
     try:
         with sqlite3.connect(db_path) as conn:
             cursor = conn.cursor()
@@ -390,9 +390,92 @@ def output_msg_log(msg: str, logger: logging.Logger = None, level: int = logging
             logger.error(msg)
         else:
             logger.info(msg)
-def timestamp_to_datetime_str(ts_millis):   # 将毫秒级时间戳转换为yyyymmdd-hh:mm:ss.sss格式字符串
+def timestamp_to_datetime_str(ts_millis):                                   # 将毫秒级时间戳转换为yyyymmdd-hh:mm:ss.sss格式字符串
     dt = datetime.datetime.fromtimestamp(ts_millis / 1000.0)
     ms = ts_millis % 1000
     return dt.strftime(f"%Y%m%d-%H:%M:%S.{ms:03d}")
-def dt_str():                               # 返回最近一筆 tick 的 時間標示(字串) 
-    return (utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S'))
+def load_data_from_db(db_path, table_name, start_date, end_date):           # 從SQLite數據庫載入原始數據
+    try:
+        conn = sqlite3.connect(db_path)
+        query = f"""SELECT ts, o, h, l, c, v FROM {table_name} WHERE ts >= ? AND ts <= ? ORDER BY ts ASC """
+        start_ts = int(pd.Timestamp(f'{start_date} 00:00:00').timestamp())  # !!重要
+        end_ts   = int(pd.Timestamp(f'{end_date} 23:59:59').timestamp())    # !!重要
+        df = pd.read_sql_query(query, conn, params=(start_ts, end_ts))
+        conn.close()
+        if df.empty:
+            raise ValueError(f"數據庫中無數據：{start_date} 到 {end_date}")
+        df['datetime'] = pd.to_datetime(df['ts'], unit='s')
+        df['dt0'] = df['datetime'].copy()  # 保留一份副本
+        df.set_index('datetime', inplace=True)
+        #df.sort_index(inplace=True)
+        df = df[['dt0', 'o', 'h', 'l', 'c', 'v']]       # dt0 是 datetime.datetime
+        #df.columns = ['open', 'high', 'low', 'close', 'volume']
+        logger.info(f"✅ 載入 {len(df)} 筆原始數據")
+        #logger.info(f"📅 時間範圍: {df.index[0]} 到 {df.index[-1]}")
+        return df
+    except Exception as e:
+        logger.error(f"❌ 載入數據失敗: {e}")
+        raise
+def create_data_feed(df, name='MXF'):                               # 將DataFrame轉換為Backtrader數據源  
+    from backtrader.feeds import PandasData
+    class CustomData(PandasData):
+        lines = ('volume',)
+        params = (
+            ('datetime', None),
+            ('open', 'open'),
+            ('high', 'high'),
+            ('low', 'low'),
+            ('close', 'close'),
+            ('volume', 'volume'),
+            ('openinterest', None),
+        )
+    data = CustomData(dataname=df, name=name)
+    return data
+def resample_dataframe(df, timeframe):                              # 重採樣DataFrame到指定時間框架
+    timeframe_map = {
+        '1min': '1min',      
+        '5min': '5min',      
+        '15min': '15min',    
+        '30min': '30min',    
+        '1h': '1h',
+        '4h': '4h',
+        '1d': '1D'
+    }
+    if timeframe not in timeframe_map:
+        raise ValueError(f"不支持的時間框架: {timeframe}")
+    resample_rule = timeframe_map[timeframe]
+    resampled = df.resample(resample_rule).agg({
+        'open': 'first',
+        'high': 'max',
+        'low': 'min',
+        'close': 'last',
+        'volume': 'sum'
+    }).dropna()
+    logger.info(f"✅ 重採樣為 {timeframe}: {len(resampled)} 筆數據")
+    return resampled
+def load_multi_timeframe_data(config):                              # 載入三重時間框架數據 
+    logger.info("📊 開始載入三重時間框架數據...")
+    df_m1 = load_data_from_db(
+        db_path=config['data']['db_path'],
+        table_name=config['data']['table_name'],
+        start_date=config['data']['start_date'],
+        end_date=config['data']['end_date']
+    )
+    df_m5 = resample_dataframe(df_m1, '5min')
+    df_m15 = resample_dataframe(df_m1, '15min')
+    data_m1 = create_data_feed(df_m1, name='MXF_M1')
+    data_m5 = create_data_feed(df_m5, name='MXF_M5')
+    data_m15 = create_data_feed(df_m15, name='MXF_M15')
+    logger.info("✅ 三重時間框架數據載入完成")
+    return data_m1, data_m5, data_m15
+def load_single_timeframe_data(config):                             # 載入單一時間框架數據（用於原始策略）"""
+    logger.info("📊 開始載入單一時間框架數據...")
+    df_m1 = load_data_from_db(
+        db_path=config['data']['db_path'],
+        table_name=config['data']['table_name'],
+        start_date=config['data']['start_date'],
+        end_date=config['data']['end_date']
+    )
+    data_m1 = create_data_feed(df_m1, name='MXF_M1')
+    logger.info("✅ 單一時間框架數據載入完成")
+    return data_m1

@@ -31,8 +31,8 @@ class SPFAPI:
         self.simu=simu                                                      # 模擬盤參數
         self.contract=None
         self.api = sj.Shioaji(simulation=simu)                              # 建立 api 連線 (True 模擬環境 / False 正式環境)
-# --登入(帳號/密碼/憑證/密鑰---------------------------------------------------#
-    def proc_login(self):  # 登入作業  讀取配置數據文件/(CA),(密鑰)   
+    # 登入(帳號/密碼/憑證/密鑰--------------------------------------------------#
+    def proc_login(self):                               # 登入作業  讀取配置數據文件/(CA),(密鑰)   
         CONF_FN = 'confut_001.json'
         path0 = os.path.dirname(os.path.abspath(__file__))                          # 程式所在當前目錄
         config_path = os.path.join(path0, CONF_FN)                                  # 全路徑與檔名
@@ -81,7 +81,7 @@ class SPFAPI:
             #raise Exception(msg0 + str(e))
         finally:
             return(msg0)
-    def proc_logout(self): # 登出作業 (流程)
+    def proc_logout(self):                              # 登出作業 (流程)
         self.unsubscribe_MXFcode()        # 解除訂閱  小台指近月商品代號
         time.sleep(5) 
         tick_count = 0
@@ -97,8 +97,8 @@ class SPFAPI:
         self.unbind_order_callbacks()     # 解綁回調函數 (委託/成交回報)
         self.api.logout()                 # 登出
         utils.output_msg_log(f"✅ 登出作業 成功",self.logger,logging.INFO)  
-# --(即時行情) 取得小台指近月商品代號/訂閱商品代號/綁定回調函數 ---------------------#
-    def subscribe_MXFcode(self):     # 訂閱(取得)小台指近月商品代號                           
+    # (即時行情) 取得小台指近月商品代號/訂閱商品代號/綁定回調函數 ---------------------#
+    def subscribe_MXFcode(self):                        # 訂閱(取得)小台指近月商品代號                           
         today_str = datetime.date.today().strftime('%Y/%m/%d')
         valid_contracts = [
             x for x in self.api.Contracts.Futures.MXF
@@ -117,12 +117,12 @@ class SPFAPI:
             self.contract =contract
             utils.output_msg_log(msg0, self.logger, logging.INFO) 
             return msg0  
-    def unsubscribe_MXFcode(self):   # 取消訂閱小台指近月商品代號 
+    def unsubscribe_MXFcode(self):                      # 取消訂閱小台指近月商品代號 
         self.api.quote.unsubscribe(self.api.Contracts.Futures.MXF[self.code])
         msg0=f"✅ 取消訂閱商品代號 成功. {self.code} "
         utils.output_msg_log(msg0, self.logger, logging.INFO) 
         return msg0
-    def bind_quote_callback(self):   # 綁定回調函數 (即時行情)                                                                        
+    def bind_quote_callback(self):                      # 綁定回調函數 (即時行情)                                                                        
         def quote_callback(exchange:sj.Exchange, tick:sj.TickFOPv1):    # 回調函數 (即時行情) 
             if self.simu: return
             if (tick.simtrade == 1): return  # 試搓           
@@ -144,14 +144,14 @@ class SPFAPI:
             sys.stderr = original_stderr
             utils.output_msg_log(msg0, self.logger, logging.INFO) 
             return msg0
-    def unbind_quote_callback(self): # 解綁回調函數 (即時行情)
+    def unbind_quote_callback(self):                    # 解綁回調函數 (即時行情)
         try:       
             self.api.quote.set_on_tick_fop_v1_callback(None)      # 解綁回調函數
             time.sleep(1)
             utils.output_msg_log(f"❌ 解綁回調函數 (即時行情) 成功.", self.logger, logging.INFO)
         except Exception as e:
             utils.output_msg_log(f"❌ 解綁回調函數 (即時行情) 失敗 | 錯誤：{str(e)}",self.logger,logging.ERROR)
-# --下單--------------------------------------------------------------------#
+    # 下單--------------------------------------------------------------------#
     def proc_send_order(self, bs:Literal['B', 'S'], pri:int, qty:int):      
         contract=self.api.Contracts.Futures.MXF[self.code]   # 交易對象(小台指近月)
         if (pri <= 0) or (qty <= 0): 
@@ -192,7 +192,7 @@ class SPFAPI:
         except Exception as e:
             utils.output_msg_log(f'❌ 下單(失敗): {self.code}, {bs}, {pri}, {qty} {str(e)}', self.logger, logging.ERROR)
             return None
-# --刪單--------------------------------------------------------------------#
+    # 刪單--------------------------------------------------------------------#
     def proc_cancel_order(self, id: str):                                   
         try:
             trades = self.proc_update_status()
@@ -211,14 +211,14 @@ class SPFAPI:
         except Exception as e:
             utils.output_msg_log(f'❌ 刪單(錯誤): {id}, {str(e)}', self.logger, logging.ERROR)
             return False
-# --更新狀態 (返回所有交易訂單)-----------------------------------------------#
+    # 更新狀態 (返回所有交易訂單)------------------------------------------------#
     def proc_update_status(self):                                           
         time.sleep(1)
         self.api.update_status(self.api.futopt_account)
         trades = self.api.list_trades()
         return trades
-# --查詢賬戶資金信息--------------------------------------------------------#
-    def get_account(self): # 透過api接口 获取期货账户基础信息 + 保证金资金数据
+    # 查詢賬戶資金信息----------------------------------------------------------#
+    def get_account(self):                              # 透過api接口 获取期货账户基础信息 + 保证金资金数据
         try:
             time.sleep(1)
             self.api.update_status(self.api.futopt_account)
@@ -255,7 +255,7 @@ class SPFAPI:
         except Exception as e:
             utils.output_msg_log(f'❌ 保证金查询报错: {self.api.futopt_account}, {str(e)}', self.logger, logging.ERROR)
             return None      
-    def get_position(self, fut_code):  # 查詢持仓信
+    def get_position(self, fut_code):                   # 查詢持仓信
         # 适配永丰金官方API规格的期货持仓查询（单合约专用）
         # 参数：
         #     fut_code (str): 期货合约代码（如mxf202601、txfa3）
@@ -300,32 +300,33 @@ class SPFAPI:
         except Exception as e:
             print(f"\n❌ {fut_code}持仓查询报错: {str(e)}")
             return None
-# --委託/成交回報 回調函數 綁定/解绑--------------------------------------------------#
-    def bind_order_callbacks(self):    # 綁定 回调函数 (委托回報/成交回报)        
-        def _proc_order_callback(stat, msg):  # 核心：永豐規格對應的回報解析函數
+    # 委託/成交回報 回調函數 綁定/解绑--------------------------------------------------#
+    def bind_order_callbacks(self):                     # 綁定 回调函数 (委托回報/成交回报)        
+        def _proc_order_callback(stat, msg):            # 核心：永豐規格對應的回報解析函數
             try:
-                # ========== 成交回報 - 期貨/選擇權 (OrderState.FuturesDeal) ==========
-                if "trade_id" in msg and msg.get("security_type") in ["FUT", "OPT"]:
-                    trade0 = {
-                            "id":   msg.get('trade_id'),
-                            "code": msg.get('full_code'),
-                            "b_s":  msg.get('action'),
-                            "pri":  msg.get('price'),
-                            "qty":  msg.get('quantity') 
-                            }
-                    self.trade_que.put_nowait(trade0)
-                # ========== 委託回報 - 期貨/選擇權 (OrderState.FuturesOrder) ==========
+                # 成交回報/成交單格式: 
+                if "trade_id" in msg and msg.get("security_type") in ["FUT", "OPT"]:   
+                    trd = { "t_id": msg.get('trade_id'),            # 成交單號      '9c6ae2eb'
+                            "o_no": msg.get('ordno'),               # 委託號碼      'IN497'  
+                            "code": msg.get('code'),                # 商品代號      'MXF202603'
+                            "bs"  : msg.get('action'),              # 交易方向      'Buy' 
+                            "pri" : msg.get('price'),               # 成交價格      23888 
+                            "qty" : msg.get('quantity'),            # 成交數量      1  
+                    }                
+                    self.trade_que.put_nowait(trd)
+                # 委託回報/委託單格式:
                 elif "operation" in msg and "market_type" in msg.get("order", {}):
-                    order0={
-                        "id": msg["order"]["id"],
-                        "code": msg["contract"]["full_code"],
-                        "b_s": msg["order"]["action"],
-                        "pri": msg["order"]["price"],
-                        "qty": msg["order"]["quantity"],
-                        "type": msg["operation"]["op_type"],
-                        "msg": msg["operation"]["op_code"] 
+                    ord = { "o_id"  :  msg['order']['id'],          # 委託單號      '97b63e2f'
+                            "o_no"  :  msg['order']['ordno'],       # 委託單號      'IN497'          
+                            "bs"    :  msg['order']['action'],      # 交易方向      'B' or 'S'        
+                            "pri"   :  msg['order']['price'],       # 委託價格      23888             
+                            "qty"   :  msg['order']['quantity'],    # 委託數量      1                              
+                            "code"  :  msg['contract']['code'],     # 商品代號      'MXF202603'       
+                            "op_type": msg['operation']['op_type'], # 委託型態      'New'          
+                            "op_code": msg['operation']['op_code'], # 委託型態碼    '00'           
+                            "op_msg" : msg['operation']['op_msg'],  # 訊息說明      ''                    
                     }
-                    self.order_que.put_nowait(order0)
+                    self.order_que.put_nowait(ord)
             except Exception as e:
                 msg0 = f"⚠️【回報解析異常】委託/成交回報解析出錯 | 錯誤：{str(e)}"
                 utils.output_msg_log(msg0, self.logger, logging.ERROR)
@@ -344,7 +345,7 @@ class SPFAPI:
         finally:
             utils.output_msg_log(msg0,self.logger,logging.INFO)
             return msg0    
-    def unbind_order_callbacks(self):  # 解绑/關閉 回调函数 (委托回報/成交回报)
+    def unbind_order_callbacks(self):                   # 解绑/關閉 回调函数 (委托回報/成交回报)
         try:
             if not self.order_callback_binded:
                 msg0 = "ℹ️ 回報解綁】委託回報未綁定，解綁跳過 "
@@ -360,8 +361,8 @@ class SPFAPI:
         finally:
             utils.output_msg_log(msg0,self.logger,logging.INFO)
             return msg0         
-# --歷史行情數據--------------------------------------------------------------#
-    def get_Kbars(self, date:datetime.date, ccode:str):         # 取得指定日期的小台指 1分K線數據
+    # --歷史行情數據--------------------------------------------------------------#
+    def get_Kbars(self, date:datetime.date, ccode:str): # 取得指定日期的小台指 1分K線數據
         try:
             date_str = date.strftime('%Y-%m-%d')
             contract = self.api.Contracts.Futures.MXF[ccode]
@@ -388,7 +389,7 @@ class SPFAPI:
         except Exception as e:
             utils.output_msg_log(f"❌ 取得{date_str}分K數據失敗: {str(e)}", self.logger, logging.ERROR)
             return None
-    def get_1mk(self, s_str:str, e_str:str) -> pd.DataFrame:    # 下載某一日期區段的 1分k線數據 (日盤數據)  
+    def get_1mk(self, s_str, e_str) -> pd.DataFrame:    # 下載某一日期區段的 1分k線數據 (日盤數據)  
         try:
             contract = self.api.Contracts.Futures.MXF.MXFR1   # 指定近月小台指
             kbars = self.api.kbars(contract=contract, start=s_str, end=e_str, timeout=30000)       
@@ -412,7 +413,7 @@ class SPFAPI:
         except Exception as e:
             utils.output_msg_log(f"❌ 取得{s_str}~{e_str} 分K數據失敗: {str(e)}", self.logger, logging.ERROR)
             return pd.DataFrame()
-    def get_y_close(self, d_str):                               # 取得上一日收盤價  
+    def get_y_close(self, d_str):                       # 取得上一日收盤價  
         day0= datetime.datetime.strptime(d_str, '%Y-%m-%d') 
         s_str = (day0 - datetime.timedelta(days=10)).strftime('%Y-%m-%d')
         e_str = (day0 - datetime.timedelta(days=1) ).strftime('%Y-%m-%d')
@@ -421,7 +422,7 @@ class SPFAPI:
         y_close = df['c'].iloc[-1]
         utils.output_msg_log(f"✅ 成功取得{date0} 收盤價={y_close}", self.logger, logging.INFO)  
         return(y_close)
-    def get_prev_reference():                                   # 取得參考價 (上一日結算價) 
+    def get_prev_reference():                           # 取得參考價 (上一日結算價) 
         y_refence = self.contract.reference 
         utils.output_msg_log(f"✅ 成功取得{date0} 參考價={y_refence}", self.logger, logging.INFO)  
         return(y_refence)
