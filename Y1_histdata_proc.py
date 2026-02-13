@@ -1,222 +1,144 @@
 # 名稱:         Y1_histdata_proc.py
 # 功能:         小台指歷史數據 分年下載→去重→日盤篩選→完整性檢查→補齊→輸出
 # 版本:         _01:2026/02/11 (新建)
-# 邏輯流程:
-#   1. 按年分段下載數據
-#   2. 去除重複時間戳
-#   3. 只保留日盤時段 (08:45~13:45)
-#   4. 按日分組檢查:
-#      - 標準: 300根/日
-#      - >250根: 補齊至300根
-#      - <250根: 捨棄該日
-#   5. 輸出統計結果
 #
 # ------------------------------------------------------------------------------
 import os
 import time
 import datetime
 import pandas as pd
-import Class_SPFAPI
 import sqlite3
+#-----------------------------------
+import Class_SPFAPI
 
 # 配置區 ------------------------------------------------------------------------
 class Config:
-    START_YEAR = 2025
-    END_YEAR   = 2025
+    S_DATE  = '2025-01-01'
+    E_DATE  = '2026-02-11'
     # 日盤時段定義 (08:45:00 ~ 13:45:00)
     DAY_SESSION_START = datetime.time( 8, 45, 0)
     DAY_SESSION_END   = datetime.time(13, 45, 0)
     # 完整性標準
     PERFECT_BARS = 300   # 標準1分K數量
-    MIN_BARS = 250       # 最小可補齊數量
+    MIN_BARS     = 250       # 最小可補齊數量
     # 路徑配置
-    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+    BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
     OUTPUT_DIR = os.path.join(BASE_DIR, 'logs')
-
 # 核心處理函數 -------------------------------------------------------------------
-def download_year_kbars(spfapi, year: int) -> pd.DataFrame: # 下載指定年份的K線數據
-    s_date = f'{year}-01-01'
-    e_date = f'{year}-12-31'
-    print(f"\n📥 正在下載 {year} 年數據...")
+def download_kbars(spfapi) -> pd.DataFrame:                 # 下載/去重複/過濾留日盤數據
+    # 參數  spfapi: 永豐金API實例;  s_date/e_date: 起訖日期字串 只能給日期 不包含時間
+    # 輸出  df0 欄位 ['ts','Open','High','Low','Close','Volume','Amount','Datetime','time','date']
+    print(f"\n📥 正在下載 數據...")
+    s_date, e_date = Config.S_DATE,  Config.E_DATE
     try:
         contract = spfapi.api.Contracts.Futures.MXF.MXFR1
-        kbars = spfapi.api.kbars(
-            contract=contract, 
-            start=s_date, 
-            end=e_date, 
-            timeout=30000
-        )
-        if not kbars or not hasattr(kbars, 'ts') or len(kbars.ts) == 0:
-            print(f"❌ {year} 年無數據")
+        kbars = spfapi.api.kbars(contract=contract, start=s_date, end=e_date, timeout=30000)
+        if not kbars or len(kbars.ts) == 0:
+            print(f"❌ 無數據")
             return pd.DataFrame()
-        # 轉換為DataFrame
-        klines = [
-            {
-                'ts': ts // 1_000_000_000,  # 納秒→秒
-                'o': int(open),
-                'h': int(high),
-                'l': int(low),
-                'c': int(close),
-                'v': int(volume)
-            }
-            for ts, open, high, low, close, volume in 
-            zip(kbars.ts, kbars.Open, kbars.High, kbars.Low, kbars.Close, kbars.Volume)
-        ]
-        df = pd.DataFrame(klines)
-        print(f"✅ {year} 年下載完成: {len(df)} 條K線")
-        return df
+        # 轉換為DataFrame  永豐金API是"結束時間"標籤 (ex: 08:46 = 08:45~08:45:59) 減60秒轉成"開始時間"標籤 (ex: 08:45 = 08:45~08:45:59)
+        df = pd.DataFrame({**kbars})
+        df['ts'] = df['ts'] // 1_000_000_000 - 60   # 納秒→秒 然後減60秒
+        print(f"✅ {s_date} ~ {e_date} 分K歷史數據 下載完成: {len(df)} 條K線")
+        # 除重複時間戳，保留第一條
+        df = df.drop_duplicates(subset=['ts'], keep='first').reset_index(drop=True)
+        # 建立 新欄位 'datetime' 和 'date' 和 'time'
+        df['datetime'] = pd.to_datetime(df['ts'], unit='s')
+        df['date'] = df['datetime'].dt.date    
+        df['time'] = df['datetime'].dt.time
+        # 篩選 只保留日盤時段 (08:45~13:45)
+        mask = (df['time'] >= Config.DAY_SESSION_START) & (df['time'] <= Config.DAY_SESSION_END)
+        df0 = df[mask].copy()
+        return df0
     except Exception as e:
-        print(f"❌ {year} 年下載失敗: {str(e)}")
+        print(f"❌ 下載失敗: {str(e)}")
         return pd.DataFrame()
-def remove_duplicates(df: pd.DataFrame) -> pd.DataFrame:    # 去除重複時間戳，保留第一條
-    if df.empty:    return df
-    original_len = len(df)
-    df = df.drop_duplicates(subset=['ts'], keep='first').reset_index(drop=True)
-    removed = original_len - len(df)
-    if removed > 0: print(f"🔧 去重: 移除 {removed} 條重複數據")
-    return df
-def filter_day_session(df: pd.DataFrame) -> pd.DataFrame:   # 只保留日盤時段 (08:45~13:45)
-    if df.empty:    return df
-    df['datetime'] = pd.to_datetime(df['ts'], unit='s')     # 將時間戳轉為datetime
-    df['time'] = df['datetime'].dt.time
-    df['date'] = df['datetime'].dt.date
-    # 篩選日盤時段
-    mask = (df['time'] >= Config.DAY_SESSION_START) & (df['time'] <= Config.DAY_SESSION_END)
-    df_day = df[mask].copy()
-    removed = len(df) - len(df_day)
-    print(f"🌅 日盤篩選: 保留 {len(df_day)} 條，移除夜盤 {removed} 條")
-    return df_day
 def check_and_fill_daily_bars(df: pd.DataFrame) -> dict:    # 按日檢查完整性並補齊  
-    # Returns:
-    #    dict: {
-    #        'date': YYYYMMDD,
-    #        'bars': DataFrame or None,
-    #        'status': 'perfect' | 'filled' | 'discarded',
-    #        'count': int,
-    #        'comment': str
-    #    }
-    if df.empty:
-        print("⚠️ 警告: 輸入 DataFrame 為空")
-        return {}
+    if df.empty:  return {}
     results = {}
+    bar_cols = ['ts', 'Open', 'High', 'Low', 'Close', 'Volume']
+    print("\n🔍 檢查每日數據完整性...")
     for date, group in df.groupby('date'):
-        date_str = date.strftime('%Y%m%d')
-        bar_count = len(group)
-        # 排序並重置索引
-        group = group.sort_values('ts').reset_index(drop=True)
-        # 檢查完整性
-        if bar_count == Config.PERFECT_BARS:
-            # ✅ 完美數據
-            results[date_str] = {
-                'date': date_str,
-                'bars': group[['ts', 'o', 'h', 'l', 'c', 'v']],
-                'status': 'perfect',
-                'count': bar_count,
-                'comment': 'OK - 標準300根'
-            }
-        elif bar_count >= Config.MIN_BARS:
-            # 🔧 可補齊
-            filled_bars = fill_missing_bars(group, date)
-            results[date_str] = {
-                'date': date_str,
-                'bars': filled_bars,
-                'status': 'filled',
-                'count': bar_count,
-                'comment': f'補齊 - 原始{bar_count}根→300根 (前後填充)'
-            } 
+        group = group.sort_values('ts')[bar_cols].reset_index(drop=True)
+        cnt = len(group)
+        date_str = date.strftime('%Y%m%d')    
+        # 三元表達式 + dict 建構
+        if cnt == Config.PERFECT_BARS:
+            bars, status, comment = group, 'perfect', 'OK - 標準300根'
+        elif cnt >= Config.MIN_BARS:
+            bars = fill_missing_bars(group, date)
+            status, comment = 'filled', f'補齊 {cnt}→{Config.PERFECT_BARS}根'
         else:
-            # ❌ 捨棄
-            results[date_str] = {
-                'date': date_str,
-                'bars': group[['ts', 'o', 'h', 'l', 'c', 'v']],
-                'status': 'discarded',
-                'count': bar_count,
-                'comment': f'捨棄 - 僅{bar_count}根 (<250根)'
-            }
+            bars, status, comment = group, 'discarded', f'捨棄 {cnt}<{Config.MIN_BARS}根'
+        results[date_str] = { 'date': date_str, 'bars': bars, 'status': status,'count': cnt, 'comment': comment }
     return results
 def fill_missing_bars(group: pd.DataFrame, date: datetime.date) -> pd.DataFrame:    # 補齊缺失的1分K線 (向前向後填充)
-    # 生成完整的300個時間戳 (08:45:00 ~ 13:44:00)
-    start_dt = datetime.datetime.combine(date, Config.DAY_SESSION_START)
-    full_timestamps = [
-        int((start_dt + datetime.timedelta(minutes=i)).timestamp())
-        for i in range(Config.PERFECT_BARS)
-    ]
-    # 創建完整時間序列DataFrame
-    full_df = pd.DataFrame({'ts': full_timestamps})
-    # 合併現有數據
-    merged = full_df.merge(
-        group[['ts', 'o', 'h', 'l', 'c', 'v']], 
-        on='ts', 
-        how='left'
-    )
+    # 生成完整300根K線的時間戳 (08:45:00 ~ 13:44:00)
+    start = datetime.datetime.combine(date, Config.DAY_SESSION_START)
+    full_ts = [int((start + datetime.timedelta(minutes=i)).timestamp()) for i in range(Config.PERFECT_BARS)]
+    # 合併並填充
+    merged = pd.DataFrame({'ts': full_ts}).merge(group, on='ts', how='left')
     # 向前填充 (ffill) 然後向後填充 (bfill)
-    merged[['o', 'h', 'l', 'c']] = merged[['o', 'h', 'l', 'c']].ffill().bfill()
-    merged['v'] = merged['v'].fillna(0).astype(int)
-    return merged[['ts', 'o', 'h', 'l', 'c', 'v']]
-def output_daily_files(results: dict, output_dir: str) -> None:                     # 輸出每日K線到獨立txt檔案
-    os.makedirs(output_dir, exist_ok=True)
-    perfect_count = 0
-    filled_count = 0
-    discarded_count = 0
+    p_cols = ['Open', 'High', 'Low', 'Close']
+    merged[p_cols] = merged[p_cols].ffill().bfill()
+    merged['Volume'] = merged['Volume'].fillna(0).astype(int)
+    return merged[['ts', 'Open', 'High', 'Low', 'Close', 'Volume']]
+def output_daily_files(results: dict) ->  pd.DataFrame:     # 輸出統計報告到獨立檔案
+    print("\n📝 輸出彙整報告檔案...")
+    # 初始化計數器
+    stats = {'perfect': 0, 'filled': 0, 'discarded': 0}
     all_bars = []
+    # 產生檔案名稱
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    filepath = os.path.join(output_dir, f"download_kbars_{timestamp}.txt")      
+    filepath = os.path.join(Config.OUTPUT_DIR, f"download_kbars_{timestamp}.txt")
+    os.makedirs(Config.OUTPUT_DIR, exist_ok=True)
+    # 處理數據統計
     with open(filepath, 'w', encoding='utf-8') as f:
-        # 寫入標頭註釋
-        f.write("# date,    count,    status\n")       
+        f.write(f"# {Config.S_DATE} ~ {Config.E_DATE}   Reoprt   \n----------------------------------------------\n")
+        f.write("# Date      Count  Status\n")                  # 寫入標頭註釋
         for date_str, data in sorted(results.items()):
-            # 寫入每日 統計 (一日一行)
-            f.write(f"# 日期: {date_str} 根數: {data['count']}  狀態: {data['comment']}\n")
-            if data['bars'] is not None:
-                if data['status'] in ['perfect', 'filled']:
-                    all_bars.append(data['bars'])
-                if data['status'] == 'perfect':
-                    perfect_count += 1
-                elif data['status'] == 'filled':
-                    filled_count += 1
-                else:
-                    discarded_count += 1
-    print(f"\n📊 輸出統計:")
-    print(f"  ✅ 完美數據: {perfect_count} 天")
-    print(f"  🔧 補齊數據: {filled_count} 天")
-    print(f"  ❌ 捨棄數據: {discarded_count} 天")
-    print(f"  📁 輸出目錄: {output_dir}")
-    df0 = pd.concat(all_bars, ignore_index=True) if all_bars else pd.DataFrame()
-    return df0
-def store_01K_to_db(m_df: pd.DataFrame, db_path: str, table_name: str) -> None:     # 將歷史數據 存入數據庫/數據表
-    if m_df.empty:
+            status, comment, count = data['status'], data['comment'], data['count']
+            f.write(f"# {date_str}  {count:4d}   {comment}\n")  # 寫入日統計
+            # 收集有效數據和計數
+            if data['bars'] is not None and status in ['perfect', 'filled']:
+                all_bars.append(data['bars'])
+                stats[status] += 1
+            else:
+                stats['discarded'] += 1
+            # 輸出總統計
+        msg0 = (
+            f"\n📊 輸出統計:\n"
+            f"  ✅ 完美數據: {stats['perfect']} 天\n"
+            f"  🔧 補齊數據: {stats['filled']} 天\n"
+            f"  ❌ 捨棄數據: {stats['discarded']} 天\n"
+            f"  📁 輸出目錄: {Config.OUTPUT_DIR}\n"     )
+        f.write("#------------------------------------------\n")
+        f.write(msg0)
+    print(msg0)
+    return pd.concat(all_bars, ignore_index=True) if all_bars else pd.DataFrame()
+def store_1mk_to_db(df: pd.DataFrame) -> None:              # 將分K歷史數據 存入數據庫/數據表
+    db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'fut01.db')
+    tb_name = 'MXF01K'    
+    if df.empty:
         print("❌ 無數據可存入, DataFrame為空")
-        return    
+        return 
+    print("\n📥 將分K歷史數據存入數據表...")   
     try:
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
         with sqlite3.connect(db_path) as conn:
-            create_sql = f"CREATE TABLE IF NOT EXISTS {table_name} (" \
-                        f"ts INTEGER PRIMARY KEY, " \
-                        f"o INTEGER NOT NULL, " \
-                        f"h INTEGER NOT NULL, " \
-                        f"l INTEGER NOT NULL, " \
-                        f"c INTEGER NOT NULL, " \
-                        f"v INTEGER NOT NULL)"
+            pk = " INTEGER PRIMARY KEY"
+            nn = " INTEGER NOT NULL"
+            create_sql = f"CREATE TABLE IF NOT EXISTS {tb_name} ( ts{pk}, Open{nn}, High{nn}, Low{nn}, Close{nn}, Volume{nn} )"
             conn.execute(create_sql)            
-            insert_sql = f"INSERT OR IGNORE INTO {table_name} " \
-                        f"(ts, o, h, l, c, v) " \
-                        f"VALUES (?, ?, ?, ?, ?, ?)"            
-            datas = m_df[['ts', 'o', 'h', 'l', 'c', 'v']].to_records(index=False).tolist()            
-            conn.executemany(insert_sql, datas)
+            insert_sql = f"INSERT OR IGNORE INTO {tb_name} (ts, Open, High, Low, Close, Volume)  VALUES (?, ?, ?, ?, ?, ?)"            
+            data = df[['ts', 'Open', 'High', 'Low', 'Close', 'Volume']].values.tolist()            
+            conn.executemany(insert_sql, data)
             conn.commit()
-            print(f"✅ 成功存入 {len(datas)} 筆1分K線數據到資料表 {table_name}")    
-    except sqlite3.Error as e:
-        print(f"❌ 存入SQLite錯誤:{str(e)}")
-    except KeyError as e:
-        print(f"❌ DataFrame缺少必要欄位:{str(e)}")
+            print(f"✅ 成功存入 {len(data)} 筆1分K線數據到資料表 {tb_name}")  
     except Exception as e:
-        print(f"❌ 處理過程發生未知錯誤:{str(e)}")
+        print(f"❌ 處理過程發生錯誤:{str(e)}")
 # 主流程 ------------------------------------------------------------------------
 def main():
-    path0 = os.path.dirname(os.path.abspath(__file__))   # 程式所在當前目錄 
-    data_path = os.path.join(path0, 'data')
-    os.makedirs(data_path, exist_ok=True)
-    db_path = os.path.join(path0, 'data', 'fut01.db')    # 數據庫 全路徑名稱
-    tb_name = 'MXF01K'
     ps0 = "="*70
     print(f"{ps0}\n 小台指歷史數據處理系統\n{ps0}")
     time_start = datetime.datetime.now()
@@ -224,39 +146,18 @@ def main():
     spfapi = Class_SPFAPI.SPFAPI(simu=False)
     spfapi.proc_login()
     time.sleep(3)
-    all_data = []
-    # 分年下載
-    for year in range(Config.START_YEAR, Config.END_YEAR + 1):
-        df_year = download_year_kbars(spfapi, year)
-        if not df_year.empty:
-            all_data.append(df_year)
-        time.sleep(2)  # 避免API過載
-    # 合併所有年份數據
-    if not all_data:
-        print("❌ 無任何數據下載成功")
-        spfapi.api.logout()
-        return
-    df_all = pd.concat(all_data, ignore_index=True)
-    print(f"\n📦 總數據量: {len(df_all)} 條K線")
-    # 數據處理流程
-    print(f"{ps0}\n 開始數據處理...\n{ps0}")   
-    # 1. 去重
-    df_all = remove_duplicates(df_all)  
-    # 2. 日盤篩選
-    df_all = filter_day_session(df_all)
-    # 3. 完整性檢查與補齊
-    print("\n🔍 檢查每日數據完整性...")
-    results = check_and_fill_daily_bars(df_all)
-    # 4. 輸出檔案
-    print("\n📝 輸出每日K線檔案...")
-    df0 = output_daily_files(results, Config.OUTPUT_DIR)
-    # 5. 存入 數據表
-    store_01K_to_db(df0, db_path, tb_name)
-    # 清理
+    df = download_kbars(spfapi)                 # 下載
+    if df.empty: 
+        print("❌ 無數據，程式結束")
+        return 
+    results = check_and_fill_daily_bars(df)     # 數據處理流程  完整性檢查與補齊
+    df0 = output_daily_files(results)           # 輸出統計報告到獨立檔案
+    store_1mk_to_db(df0)                        # 將分K歷史數據 存入數據庫/數據表
+    # 結束清理
     spfapi.api.logout()
     time_end = datetime.datetime.now()
     print(f"\n⏱️  總耗時: {time_end - time_start}")
-    print(ps0)
+
 # ------------------------------------------------------------------------------
 if __name__ == "__main__":
     main()

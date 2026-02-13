@@ -9,6 +9,7 @@ import threading
 import pandas as pd
 import datetime
 import time
+import os
 import sqlite3
 from typing import Iterator 
 logger = logging.getLogger('Utils  ')
@@ -17,20 +18,29 @@ logger = logging.getLogger('Utils  ')
 class GlobalParams:
     # 全局参数主类：嵌套各阶段子参数类，统一管理+阶段隔离
     def __init__(self):
-        self.t0 = self.T0Params()  # T0：主程序/GUI/時間常數 
+        self.simu_date = None
+        self.simu = False
+        self.t0 = None             # 先設 None，稍後建立
         self.t1 = self.T1Params()  # T1：K线生成阶段参数      
         self.t2 = self.T2Params()  # T2：信号执行阶段参数
         self.t4 = self.T4Params()  # T4：策略核心阶段参数
+    def init_t0(self):
+        dt = self.simu_date if self.simu_date else datetime.date.today()
+        self.t0 = self.T0Params(dt)
     class T0Params:  # 嵌套子类：T0阶段参数（時間常數）
         def __init__(self,dt=None):
-            if dt is None : 
-                self.today = datetime.datetime.now().date()
+            if dt is None:
+                self.today = datetime.date.today()
             else:
                 self.today = dt.date()
             self.tm_0840 = datetime.datetime.combine(self.today, datetime.time(8, 40, 0))
             self.tm_0845 = datetime.datetime.combine(self.today, datetime.time(8, 45, 0))
             self.tm_1345 = datetime.datetime.combine(self.today, datetime.time(13, 45, 0))
-            self.tm_end  = self.tm_1345 + datetime.timedelta(seconds=30)    
+            self.tm_end  = self.tm_1345 + datetime.timedelta(seconds=30) 
+            self.tm_t1_end = self.tm_1345 + datetime.timedelta(minutes=1)                     # 13:46 
+            self.tm_t2_end = datetime.datetime.combine(self.today, datetime.time(13, 1, 0))   # 13:01
+            self.tm_t3_end = datetime.datetime.combine(self.today, datetime.time(13, 5, 0))   # 13:02
+            self.tm_t4_end = datetime.datetime.combine(self.today, datetime.time(13, 1, 0))   # 13:01
     class T1Params:  # 嵌套子类：T1阶段参数（K线生成）
         def __init__(self):
             self.kline_interval      = 60          # K线周期（秒，默认1分钟）
@@ -352,18 +362,125 @@ class GlobalState:
 # 全局状态实例（单例模式）
 global_state = GlobalState()
 # --------------------------------------------------------------------------#
-# 04. 共享工具函数
-'''
-def get_trading_timestamps() -> dict:
-    # 动态获取当日交易时间戳
-    now = datetime.datetime.now()
-    return {
-        'BEGN_TIMESTAMP': int(now.replace(hour=8, minute=45, second=0, microsecond=0).timestamp() * 1000),
-        'LAST_TIMESTAMP': int(now.replace(hour=13, minute=46, second=0, microsecond=0).timestamp() * 1000),
-        'MORNING_CUTOFF_TIMESTAMP': int(now.replace(hour=10, minute=30, second=0, microsecond=0).timestamp() * 1000),
-        'CLEAR_POSITION_START_TIMESTAMP': int(now.replace(hour=13, minute=16, second=0, microsecond=0).timestamp() * 1000)
-    }
-'''
+# 05.交易系統錯誤類別
+class TradingSystemError(Exception):                    # 交易系統基礎錯誤
+    pass
+class ConfigError(TradingSystemError):                  # 配置錯誤（config.yaml、JSON等）
+    pass
+class APIInitializationError(TradingSystemError):       # API初始化錯誤（登入、訂閱、綁定回調）
+    pass
+class OrderExecutionError(TradingSystemError):          # 下單執行錯誤
+    pass
+class SignalError(TradingSystemError):                  # 信號格式錯誤
+    pass
+class DataError(TradingSystemError):                    # 數據錯誤（K線、tick等）
+    pass
+# --------------------------------------------------------------------------#
+# 05. API初始化專責類別
+class APIInitializer:                                   # 專責：API初始化、登入、訂閱、綁定回調 
+    def __init__(self, global_params, logger=None):
+        self.global_params = global_params
+        self.logger = logger or logging.getLogger('API_INIT')
+        self.spfapi = None
+        self._init_steps = [
+            ("proc_login", "帳號登入"),
+            ("subscribe_MXFcode", "訂閱商品代號"),
+            ("bind_quote_callback", "綁定行情回調"),
+            ("bind_order_callbacks", "綁定委託回調"),        ]
+    def initialize(self):                               # 執行完整的API初始化流程，回傳 spfapi 實例
+        try:
+            # 1. 建立API實例
+            import Class_SPFAPI
+            self.spfapi = Class_SPFAPI.SPFAPI(self.global_params)
+            utils.global_state.spfapi = self.spfapi
+            self._log("✅ API 實例化成功", "T0_mg2")
+            
+            # 2. 執行初始化步驟
+            for method_name, desc in self._init_steps:
+                self._log(f"⏰ {desc}...", "T0_mg2")
+                method = getattr(self.spfapi, method_name)
+                result = method()
+                self._log(result, "T0_mg2")
+            return self.spfapi
+        except Exception as e:
+            self._log(f"❌ API初始化失敗: {e}", "T0_mg1", {"color": "red"})
+            raise
+    def cleanup(self):
+        """清理API資源"""
+        if self.spfapi:
+            try:
+                self._log("🔌 正在關閉API連接...", "T0_mg1")
+                self.spfapi.proc_logout()
+                self.spfapi = None
+                utils.global_state.spfapi = None
+                self._log("✅ API資源清理完成", "T0_mg1")
+            except Exception as e:
+                self._log(f"⚠️ API清理異常: {e}", "T0_mg1", {"color": "red"})
+    def _log(self, message, field_id=None, style=None): # 內部日誌統一處理
+        if self.logger:
+            if message.startswith('❌'):
+                self.logger.error(message)
+            elif message.startswith('✅'):
+                self.logger.info(message)
+            else:
+                self.logger.info(message)   
+        if field_id:
+            utils.global_state.update_specific_field(field_id, message, style or {})
+# --------------------------------------------------------------------------#
+# 06.線程管理專責類別
+class ThreadManager:                                    # 專責：啟動、監控、等待所有交易線程
+    def __init__(self, spfapi, global_params, gui, logger=None):
+        self.spfapi = spfapi
+        self.global_params = global_params
+        self.gui = gui
+        self.logger = logger or logging.getLogger('THREAD_MGR')
+        self.SHUTDOWN_TIMEOUT = 10
+        self.threads = []
+        self._thread_configs = [
+            ("T1", T1_market_data.T1_get_market_data,   (spfapi, global_params)),
+            ("T2", T2_execute_signal.T2_execute_signal, (spfapi, global_params)),
+            ("T3", T3_proc_callback.T3_proc_callback,   (spfapi, global_params)),
+            ("T4", T4_strategy.T4_strategy_orb,         (global_params, gui)),        ]
+    def start_all(self):    # 啟動所有交易線程
+        import T1_market_data
+        import T2_execute_signal
+        import T3_proc_callback
+        import T4_strategy
+        
+        for name, target, args in self._thread_configs:
+            thread = threading.Thread(target=target, args=args, name=name, daemon=True)
+            thread.start()
+            self.threads.append(thread)
+            self._log(f"✅ {name} 線程啟動", f"T0_mg1")
+            time.sleep(1)  # 避免同時啟動造成資源競爭
+        
+        return self.threads
+    def wait_all(self, timeout=None):                   # 等待所有線程結束
+        timeout = timeout or self.SHUTDOWN_TIMEOUT
+        alive_threads = []
+        for thread in self.threads:
+            thread.join(timeout=timeout)
+            if thread.is_alive():
+                alive_threads.append(thread.name)
+                self._log(f"⚠️ {thread.name} 未在 timeout 內結束", "T0_mg1")
+        return alive_threads  # 回報哪些沒結束
+    def stop_all(self):                                 # 強制停止所有線程（緊急情況）
+        self._log("🛑 停止所有線程...", "T0_mg1")
+        utils.global_state.flg_close = True
+        return self.wait_all(timeout=5)
+    def _log(self, message, field_id=None, style=None): # 內部日誌統一處理
+        if self.logger:
+            if message.startswith('❌'):
+                self.logger.error(message)
+            elif message.startswith('✅'):
+                self.logger.info(message)
+            else:
+                self.logger.info(message)
+        if field_id:
+            utils.global_state.update_specific_field(field_id, message, style or {})
+# --------------------------------------------------------------------------#
+# --------------------------------------------------------------------------#
+# 共享工具函数
 def date_range(start_date: datetime.date | datetime.datetime, end_date: datetime.date | datetime.datetime, delta: datetime.timedelta) -> Iterator[datetime.date | datetime.datetime]:
     # 取得日期區間
     if not (start_date <= end_date and delta > datetime.timedelta(0)):
@@ -371,7 +488,7 @@ def date_range(start_date: datetime.date | datetime.datetime, end_date: datetime
     while start_date <= end_date:
         yield start_date
         start_date += delta
-def check_table_exists(db_path: str, table_name: str) -> bool:              # 检查SQLite数据库中指定的表是否存在
+def check_table_exists(db_path: str, table_name: str) -> bool:      # 检查SQLite数据库中指定的表是否存在
     try:
         with sqlite3.connect(db_path) as conn:
             cursor = conn.cursor()
@@ -390,28 +507,27 @@ def output_msg_log(msg: str, logger: logging.Logger = None, level: int = logging
             logger.error(msg)
         else:
             logger.info(msg)
-def timestamp_to_datetime_str(ts_millis):                                   # 将毫秒级时间戳转换为yyyymmdd-hh:mm:ss.sss格式字符串
+def timestamp_to_datetime_str(ts_millis):                           # 将毫秒级时间戳转换为yyyymmdd-hh:mm:ss.sss格式字符串
     dt = datetime.datetime.fromtimestamp(ts_millis / 1000.0)
     ms = ts_millis % 1000
     return dt.strftime(f"%Y%m%d-%H:%M:%S.{ms:03d}")
-def load_data_from_db(db_path, table_name, start_date, end_date):           # 從SQLite數據庫載入原始數據
+def load_data_from_db(s_date, e_date):                              # 從SQLite數據庫載入原始數據
+    db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'fut01.db')
+    table_name = 'MXF01K'    
     try:
         conn = sqlite3.connect(db_path)
-        query = f"""SELECT ts, o, h, l, c, v FROM {table_name} WHERE ts >= ? AND ts <= ? ORDER BY ts ASC """
-        start_ts = int(pd.Timestamp(f'{start_date} 00:00:00').timestamp())  # !!重要
-        end_ts   = int(pd.Timestamp(f'{end_date} 23:59:59').timestamp())    # !!重要
-        df = pd.read_sql_query(query, conn, params=(start_ts, end_ts))
+        query = f"""SELECT ts, Open, High, Low, Close, Volume FROM {table_name} WHERE ts >= ? AND ts <= ? ORDER BY ts ASC """
+        s_ts = int(pd.Timestamp(f'{s_date} 00:00:00').timestamp())      # !!重要
+        e_ts = int(pd.Timestamp(f'{e_date} 23:59:59').timestamp())      # !!重要
+        df = pd.read_sql_query(query, conn, params=(s_ts, e_ts))        # 從數據表 讀取分k歷史數據
         conn.close()
         if df.empty:
-            raise ValueError(f"數據庫中無數據：{start_date} 到 {end_date}")
+            raise ValueError(f"數據庫中無數據：{s_date} 到 {e_date}")
         df['datetime'] = pd.to_datetime(df['ts'], unit='s')
         df['dt0'] = df['datetime'].copy()  # 保留一份副本
         df.set_index('datetime', inplace=True)
-        #df.sort_index(inplace=True)
-        df = df[['dt0', 'o', 'h', 'l', 'c', 'v']]       # dt0 是 datetime.datetime
-        #df.columns = ['open', 'high', 'low', 'close', 'volume']
+        df = df[['dt0', 'Open', 'High', 'Low', 'Close', 'Volume']]       # dt0 是 datetime.datetime
         logger.info(f"✅ 載入 {len(df)} 筆原始數據")
-        #logger.info(f"📅 時間範圍: {df.index[0]} 到 {df.index[-1]}")
         return df
     except Exception as e:
         logger.error(f"❌ 載入數據失敗: {e}")

@@ -88,7 +88,10 @@ class ORBParams:                # ORB策略參數類 - 從 config.yaml 讀取
         try:
             with open(config_path, 'r', encoding='utf-8') as f:
                 config = yaml.safe_load(f)
-            if not config or 'strategy' not in config:  return    # 找不到 策略參數
+            if not config:
+                raise utils.ConfigError("config.yaml 為空")
+            if 'strategy' not in config:
+                raise utils.ConfigError("config.yaml 缺少 strategy 區段")
             strategy = config['strategy']        
             # OR 設定
             if 'or_start'     in strategy: self.or_start_time = strategy['or_start']
@@ -135,15 +138,23 @@ class ORBParams:                # ORB策略參數類 - 從 config.yaml 讀取
                 if 'multiplier' in contract: self.multiplier = contract['multiplier']
                 if 'margin'     in contract: self.margin = contract['margin']
             msg0 = "已從 config.yaml 載入策略參數"
-        except FileNotFoundError:
-            msg0 = "找不到 config.yaml，使用預設參數"
-        except yaml.YAMLError as e:
-            msg0 = f"YAML 解析錯誤: {e}"
-        except Exception as e:
-            msg0 = f"載入配置失敗: {e}"
-        finally:
             utils.output_msg_log(msg0, self.logger)
             utils.global_state.update_specific_field("T4_mg2", msg0)
+        except FileNotFoundError:
+            msg0 = f"找不到配置文件: {config_path}"
+            utils.output_msg_log(msg0, self.logger)
+            utils.global_state.update_specific_field("T4_mg2", msg0)
+            raise utils.ConfigError(msg0)
+        except yaml.YAMLError as e:
+            msg0 = f"YAML 解析錯誤: {e}"
+            utils.output_msg_log(msg0, self.logger)
+            utils.global_state.update_specific_field("T4_mg2", msg0)
+            raise utils.ConfigError(msg0)
+        except Exception as e:
+            msg0 = f"載入配置失敗: {e}"
+            utils.output_msg_log(msg0, self.logger)
+            utils.global_state.update_specific_field("T4_mg2", msg0)
+            raise utils.ConfigError(msg0)
     def _print_params(self):                                        # 印出策略參數
         ps0 = '# ' + '-' * 60
         lines = [
@@ -190,6 +201,7 @@ class ORBParams:                # ORB策略參數類 - 從 config.yaml 讀取
 def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間突破 + 自適應MA停損（v3）
     logger = logging.getLogger('T4_PROC')
     orb = ORBParams(logger)
+    spfapi = utils.global_state.spfapi
     # 內部輔助函數 ------------------------------------------------------------------------------
     def get_position():                             # 從 global_state 讀取持倉（唯一真相來源）
             return utils.global_state.g_position
@@ -365,6 +377,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
             return 'short'
         return 'none'
     # 初始設定 ----------------------------------------------------------------------------------
+    t0 = global_params.t0
     # OR區間相關
     or_high = None
     or_low = None
@@ -457,6 +470,10 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
         if utils.global_state.emergency_flag:
             utils.output_msg_log("緊急標記啟動,T4停止運行", logger, logging.WARNING)
             break
+        # T4 線程結束時間
+        if datetime.datetime.now() > t0.tm_t4_end:
+            utils.output_msg_log(f"⏰ T4 結束時間已到 ({t0.tm_t4_end.strftime('%H:%M')})，自動結束", logger)
+            break
         # 心跳日誌（每 5 分鐘）
         if time.time() - last_heartbeat >= 300: # 300
             t_str=utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
@@ -532,7 +549,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                             utils.global_state.update_specific_field("T4_mg3", msg+msg0, {"color": "blue"})
                             gui.set_stop_loss(trailing_stop)
                             bs = 'buy' if (action == "open_long") else 'sell'
-                            gui.add_trade_marker(entry_bar_index , entry_price, bs)
+                            gui.add_trade_marker(bar_index=kline['t'],  price=entry_price, marker_type='buy' if action == "open_long" else 'sell')
             # --- 有持倉:更新自適應停損並檢查出場 -----------------------------------#
             elif current_pos != 0 and entry_price is not None:
                 bars_held = current_kline_index - entry_bar_index if entry_bar_index else 0
@@ -610,7 +627,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                         utils.output_msg_log(msg0, logger)
                         utils.global_state.update_specific_field("T4_mg4", msg+msg0, {"color": "blue"})
                         bs = 'sell' if (current_pos == 1)  else 'buy'
-                        gui.add_trade_marker(entry_bar_index , exit_price, bs)
+                        gui.add_trade_marker(bar_index=kline['t'],  price=exit_price, marker_type= bs )
                     break   # 結束 T4                                
         except Exception as e:
             utils.output_msg_log(f"T4策略異常: {e}", logger, logging.ERROR)
@@ -618,9 +635,9 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
             time.sleep(3)
     # 收盤清理 ------------------------------------------------------------------------------------------------
     try:
-        if utils.global_state.spfapi:
-            if utils.global_state.spfapi.simu: return
-            account = utils.global_state.spfapi.get_account()
+        if global_params.simu  :return
+        if spfapi:
+            account = spfapi.get_account()
             if account:
                 msg0 = f"帳戶狀態 | 損益:{account.get('今日结算损益', 'N/A')} | 淨值:{account.get('账户净值', 'N/A')}"
                 utils.output_msg_log(msg0, logger)

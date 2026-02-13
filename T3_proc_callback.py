@@ -33,6 +33,7 @@ import Class_utils as utils
 
 def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成交回报 
     logger = logging.getLogger('T3_PROC')
+    t0 = global_params.t0
     # 輔助函數 ---------------------------------------------------------#
     def get_position():                         # 取得持倉狀況
         return utils.global_state.g_position
@@ -48,15 +49,18 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
     msg_ord = None
     try:
         while not utils.global_state.flg_close:
+            if datetime.datetime.now() > t0.tm_t3_end:
+                utils.output_msg_log(f"⏰ T3 結束時間已到 ({t0.tm_t3_end.strftime('%H:%M')})，自動結束", logger)
+                break
             current_time = time.time()
             # 處理成交回報
             try:
                 trd = spfapi.trade_que.get(block=False)     # 取得 成交單內容
                 current_pos = get_position()                # 取得當前持倉狀況
-                action_map = {  (0, "Buy"):  (1, "多單新倉"), (0, " Sell"): (-1, "空單新倉"),
+                action_map = {  (0, "Buy"):  (1, "多單新倉"), (0,  "Sell"): (-1, "空單新倉"),
                                 (1, "Sell"): (0, "多單平倉"), (-1, "Buy"):  (0,  "空單平倉") }
                 new_pos, reason = action_map[(current_pos, trd['bs'])]                
-                msg0 = f"✅【成交】{reason}|{trd[bs]} @:{trd['pri']} V:{trd['qty']}|{trd[t_id]}/{trd['o_no']}"
+                msg0 = f"✅【成交】{reason}|{trd['bs']} @:{trd['pri']} V:{trd['qty']}|{trd['t_id']}/{trd['o_no']}"
                 msg_trd = msg0 if msg_trd is None else f"{msg_trd}\n{msg0}"
                 utils.output_msg_log(msg_trd, logger)
                 utils.output_msg_log(trd, logger)
@@ -71,18 +75,18 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
             except Exception as e:
                 msg0 = f"❌ 【成交回報異常】{str(e)}"
                 utils.output_msg_log(msg0, logger, logging.ERROR)
-                utils.global_state.update_specific_field("T3_msg", msg0, {"color": "red"}) 
+                utils.global_state.update_specific_field("T3_mg1", msg0, {"color": "red"}) 
             # 處理委托回報
             try:
                 ord = spfapi.order_que.get(block=False) 
                 msg1 = '✅【委託成功】' if ord['op_code'] == '00' else f"❌【委託失敗】|{ord['op_msg']}"
                 reason = op_type_map.get(ord['op_type'],'未知')
                 op_type_map  = {"New":'新單', "Cancel":'刪單', "UpdatePrice":'改價', "UpdateQty":'改量' }                
-                msg0 = f"{msg1}|{reason}| {ord[o_id]}/{ord['o_no']}"
+                msg0 = f"{msg1}|{reason}| {ord['o_id']}/{ord['o_no']}"
                 utils.output_msg_log(msg0, logger)
                 utils.output_msg_log(ord, logger)
                 utils.global_state.update_specific_field("T3_mg2", msg0 )              
-                msg0 = f"✅【成交】{reason}|{ord[bs]} @:{orf['pri']} V:{orf['qty']}|{orf[o_id]}/{ord['o_no']}"
+                msg0 = f"✅【成交】{reason}|{ord['bs']} @:{ord['pri']} V:{ord['qty']}|{ord['o_id']}/{ord['o_no']}"
                 msg_ord = msg0 if msg_ord is None else f"{msg_ord}\n{msg0}"
                 utils.output_msg_log(msg_ord, logger)
                 utils.global_state.update_specific_field("T3_ord", msg_ord)   
@@ -91,7 +95,7 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
             except Exception as e:
                 msg0 = f"❌ 【委託回報異常】{str(e)}"
                 utils.output_msg_log(msg0, logger, logging.ERROR)
-                utils.global_state.update_specific_field("T3_msg", msg0, {"color": "red"}) 
+                utils.global_state.update_specific_field("T3_mg1", msg0, {"color": "red"}) 
             # 心跳監控（每300秒記錄一次）
             if current_time - last_heartbeat_time >= 300:
                 t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
@@ -103,9 +107,9 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
         t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
         error_msg = f"❌ T3線程異常({t_str})... {str(e)}"
         utils.output_msg_log(error_msg, logger, logging.ERROR)
-        utils.global_state.update_specific_field("T3_msg", f"錯誤: {str(e)[:50]}", {"color": "red", "blink": True})       
+        utils.global_state.update_specific_field("T3_mg1", f"錯誤: {str(e)[:50]}", {"color": "red", "blink": True})       
     finally:
         t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
         final_msg = f"🛑 T3線程結束({t_str}) "
         utils.output_msg_log(final_msg, logger, logging.INFO)
-        utils.global_state.update_specific_field("T3_msg", final_msg, {"color": "gray"})
+        utils.global_state.update_specific_field("T3_mg1", final_msg, {"color": "gray"})

@@ -21,22 +21,22 @@ logging.getLogger('filelock').setLevel(logging.WARNING)
 logging.getLogger("shioaji").setLevel(logging.ERROR)
 # --------------------------------------------------------------------------#
 class SPFAPI:
-    def __init__(self,simu):
+    def __init__(self,global_params):
         self.logger = logging.getLogger('SPF_API')                          # 建立日誌 SPF_API
         self.logger.info(f"SPF_API 日誌分類 啟動")
         self.order_callback_binded = False 
         self.t_que = queue.Queue()                                          # 即時行情佇列
         self.order_que = queue.Queue()                                      # 委託單 佇列
         self.trade_que = queue.Queue()                                      # 成交單 佇列
-        self.simu=simu                                                      # 模擬盤參數
+        self.simu=global_params.simu                                                      # 模擬盤參數
         self.contract=None
-        self.api = sj.Shioaji(simulation=simu)                              # 建立 api 連線 (True 模擬環境 / False 正式環境)
+        self.api = sj.Shioaji(simulation=self.simu)                              # 建立 api 連線 (True 模擬環境 / False 正式環境)
     # 登入(帳號/密碼/憑證/密鑰--------------------------------------------------#
     def proc_login(self):                               # 登入作業  讀取配置數據文件/(CA),(密鑰)   
         CONF_FN = 'confut_001.json'
         path0 = os.path.dirname(os.path.abspath(__file__))                          # 程式所在當前目錄
         config_path = os.path.join(path0, CONF_FN)                                  # 全路徑與檔名
-        msg0 = '❌ API 帳號登入作業 失敗. '
+        #msg0 = '❌ API 帳號登入作業 失敗. '
         try:
             with open(config_path, "r", encoding="utf-8") as f:                     # 讀取CONFIG檔案 
                 cnf=json.load(f)
@@ -47,8 +47,7 @@ class SPFAPI:
                 ca_passwd    = cnf.get("ca_passwd",  "")
                 # 2. 校验核心密钥（模拟盘/正式盘都需要）
                 if not secret_key or not api_key:
-                    # raise ValueError("配置文件缺少 api_key 或 secret_key") 
-                    return (msg0 + " 配置文件缺少 api_key 或 secret_key")             
+                    raise utils.ConfigError("配置文件缺少 api_key 或 secret_key")           
                 # 临时重定向stdout和stderr以捕获API直接输出的网络连接信息
                 original_stdout = sys.stdout
                 original_stderr = sys.stderr
@@ -65,22 +64,18 @@ class SPFAPI:
                 if not self.simu:                                         
                     ca_path = os.path.join(self.db_path, 'Sinopac.pfx')
                     if not os.path.exists(ca_path):
-                        raise FileNotFoundError(f"CA證書文件不存在: {ca_path}") 
+                        raise utils.ConfigError(f"CA證書文件不存在: {ca_path}")
                     if not ca_passwd:
-                        raise ValueError("正式盘环境缺少 ca_passwd 配置")
-                    rtn=self.api.activate_ca(
-                        ca_path   = ca_path,
-                        ca_passwd = ca_passwd,
-                    )
-                    if rtn:
-                        msg0 = '✅ API 帳號登入作業(正式盤) 成功 '
+                        raise utils.ConfigError("正式盤環境缺少 ca_passwd 配置")
+                    rtn=self.api.activate_ca(ca_path   = ca_path, ca_passwd = ca_passwd, )
+                    if not rtn:  raise utils.APIInitializationError("CA激活失敗")
+                    return "✅ API 帳號登入作業(正式盤) 成功"
                 else:
-                    msg0= '✅ API 登入作業(模擬盤) 成功 '
+                    return "✅ API 登入作業(模擬盤) 成功"
+        except utils.TradingSystemError:
+            raise
         except Exception as e:
-            msg0 = msg0 + str(e)
-            #raise Exception(msg0 + str(e))
-        finally:
-            return(msg0)
+            raise utils.APIInitializationError(f"API登入失敗: {str(e)}")
     def proc_logout(self):                              # 登出作業 (流程)
         self.unsubscribe_MXFcode()        # 解除訂閱  小台指近月商品代號
         time.sleep(5) 
@@ -102,21 +97,17 @@ class SPFAPI:
         today_str = datetime.date.today().strftime('%Y/%m/%d')
         valid_contracts = [
             x for x in self.api.Contracts.Futures.MXF
-            if (x.code[-2:] not in ["R1", "R2"]) and (x.delivery_date > today_str) 
-        ]
+            if (x.code[-2:] not in ["R1", "R2"]) and (x.delivery_date > today_str) ]
         try:
             contract = min(valid_contracts, key=lambda x: x.delivery_date)  # 小台指近月  
             self.code=contract.symbol  # 商品代號(小台指近月)
             utils.global_state.symbol = self.code 
             self.api.quote.subscribe(self.api.Contracts.Futures.MXF[self.code],quote_type = sj.constant.QuoteType.Tick,version = sj.constant.QuoteVersion.v1,)  # 訂閱商品代號 
-            msg0=f"✅ 取得+訂閱 商品代號 成功. {self.code} "
+            return f"✅ 取得+訂閱 商品代號 成功. {self.code} "
+        except utils.TradingSystemError:
+            raise
         except Exception as e:
-            msg0 = '❌ 取得小台指近月商品代號 失敗. '
-            #raise Exception(msg0 + str(e))
-        finally:
-            self.contract =contract
-            utils.output_msg_log(msg0, self.logger, logging.INFO) 
-            return msg0  
+            raise utils.APIInitializationError(f"取得小台指近月商品代號失敗: {str(e)}")
     def unsubscribe_MXFcode(self):                      # 取消訂閱小台指近月商品代號 
         self.api.quote.unsubscribe(self.api.Contracts.Futures.MXF[self.code])
         msg0=f"✅ 取消訂閱商品代號 成功. {self.code} "
@@ -136,14 +127,12 @@ class SPFAPI:
         try:       
             self.api.quote.set_on_tick_fop_v1_callback(quote_callback)      # 綁定回調函數
             time.sleep(1)
-            msg0=f"✅ 綁定 回調函數 (即時行情) 成功."
+            return "✅ 綁定 回調函數 (即時行情) 成功."
         except Exception as e:
-            msg0=f"❌ 綁定 回調函數 (即時行情) 失敗 | 錯誤：{str(e)}"
+            raise utils.APIInitializationError(f"綁定即時行情回調失敗: {str(e)}")
         finally:
             sys.stdout = original_stdout
             sys.stderr = original_stderr
-            utils.output_msg_log(msg0, self.logger, logging.INFO) 
-            return msg0
     def unbind_quote_callback(self):                    # 解綁回調函數 (即時行情)
         try:       
             self.api.quote.set_on_tick_fop_v1_callback(None)      # 解綁回調函數
@@ -331,20 +320,22 @@ class SPFAPI:
                 msg0 = f"⚠️【回報解析異常】委託/成交回報解析出錯 | 錯誤：{str(e)}"
                 utils.output_msg_log(msg0, self.logger, logging.ERROR)
                 return msg0
+        # --------------------------------------
         try:
-            if self.order_callback_binded:
-                msg0 = "ℹ️ 【回報綁定】委託/成交回報函數已處於綁定狀態，跳過重複綁定"
-                utils.output_msg_log(msg0,self.logger,logging.INFO)
-                return  msg0         
+            if self.order_callback_binded: 
+                msg0 = "ℹ️ 【回報綁定】委託/成交回報函數已處於綁定狀態，跳過重複綁定" 
+                utils.output_msg_log(msg0, self.logger) 
+                return msg0
             self.api.set_order_callback(_proc_order_callback)   # 透過 api接口 綁定 回調函數(委託回報/成交回報)
             self.order_callback_binded = True                   # 狀態標記為已綁定
             time.sleep(0.5)
             msg0 = "✅ 【回報綁定】委託/成交回報函數綁定 成功，開始接收所有回報"
+            utils.output_msg_log(msg0, self.logger)             
+            return msg0
         except Exception as e:
-            msg0 = f"❌ 【回報綁定】委託/成交回報函數綁定 失敗 | 錯誤：{str(e)}"
-        finally:
-            utils.output_msg_log(msg0,self.logger,logging.INFO)
-            return msg0    
+            msg0 = f"❌ 回報綁定】委託/成交回報函數綁定 失敗 | 錯誤：{str(e)}"
+            utils.output_msg_log(msg0, self.logger)   
+            raise utils.APIInitializationError(msg0)
     def unbind_order_callbacks(self):                   # 解绑/關閉 回调函数 (委托回報/成交回报)
         try:
             if not self.order_callback_binded:
@@ -415,7 +406,7 @@ class SPFAPI:
             return pd.DataFrame()
     def get_y_close(self, d_str):                       # 取得上一日收盤價  
         day0= datetime.datetime.strptime(d_str, '%Y-%m-%d') 
-        s_str = (day0 - datetime.timedelta(days=10)).strftime('%Y-%m-%d')
+        s_str = (day0 - datetime.timedelta(days=15)).strftime('%Y-%m-%d')
         e_str = (day0 - datetime.timedelta(days=1) ).strftime('%Y-%m-%d')
         df = self.get_1mk(s_str, e_str)
         date0 = df['dt'].iloc[-1].strftime('%Y-%m-%d')
