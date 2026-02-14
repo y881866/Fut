@@ -23,7 +23,6 @@ logging.getLogger("shioaji").setLevel(logging.ERROR)
 class SPFAPI:
     def __init__(self,global_params):
         self.logger = logging.getLogger('SPF_API')                          # 建立日誌 SPF_API
-        self.logger.info(f"SPF_API 日誌分類 啟動")
         self.order_callback_binded = False 
         self.t_que = queue.Queue()                                          # 即時行情佇列
         self.order_que = queue.Queue()                                      # 委託單 佇列
@@ -110,6 +109,7 @@ class SPFAPI:
             raise utils.APIInitializationError(f"取得小台指近月商品代號失敗: {str(e)}")
     def unsubscribe_MXFcode(self):                      # 取消訂閱小台指近月商品代號 
         self.api.quote.unsubscribe(self.api.Contracts.Futures.MXF[self.code])
+        self.api.set_order_callback(lambda stat, msg: None)
         msg0=f"✅ 取消訂閱商品代號 成功. {self.code} "
         utils.output_msg_log(msg0, self.logger, logging.INFO) 
         return msg0
@@ -137,7 +137,7 @@ class SPFAPI:
         try:       
             self.api.quote.set_on_tick_fop_v1_callback(None)      # 解綁回調函數
             time.sleep(1)
-            utils.output_msg_log(f"❌ 解綁回調函數 (即時行情) 成功.", self.logger, logging.INFO)
+            utils.output_msg_log(f"✅ 解綁回調函數 (即時行情) 成功.", self.logger, logging.INFO)
         except Exception as e:
             utils.output_msg_log(f"❌ 解綁回調函數 (即時行情) 失敗 | 錯誤：{str(e)}",self.logger,logging.ERROR)
     # 下單--------------------------------------------------------------------#
@@ -323,34 +323,34 @@ class SPFAPI:
         # --------------------------------------
         try:
             if self.order_callback_binded: 
-                msg0 = "ℹ️ 【回報綁定】委託/成交回報函數已處於綁定狀態，跳過重複綁定" 
-                utils.output_msg_log(msg0, self.logger) 
+                msg0 = "ℹ️【回報綁定】委託/成交回報函數已處於綁定狀態，跳過重複綁定" 
+                # utils.output_msg_log(msg0, self.logger) 
                 return msg0
             self.api.set_order_callback(_proc_order_callback)   # 透過 api接口 綁定 回調函數(委託回報/成交回報)
             self.order_callback_binded = True                   # 狀態標記為已綁定
             time.sleep(0.5)
-            msg0 = "✅ 【回報綁定】委託/成交回報函數綁定 成功，開始接收所有回報"
-            utils.output_msg_log(msg0, self.logger)             
+            msg0 = "✅【回報綁定】委託/成交回報函數綁定 成功，開始接收所有回報"
+            # utils.output_msg_log(msg0, self.logger)             
             return msg0
         except Exception as e:
-            msg0 = f"❌ 回報綁定】委託/成交回報函數綁定 失敗 | 錯誤：{str(e)}"
+            msg0 = f"❌【回報綁定】委託/成交回報函數綁定 失敗 | 錯誤：{str(e)}"
             utils.output_msg_log(msg0, self.logger)   
             raise utils.APIInitializationError(msg0)
     def unbind_order_callbacks(self):                   # 解绑/關閉 回调函数 (委托回報/成交回报)
         try:
             if not self.order_callback_binded:
-                msg0 = "ℹ️ 回報解綁】委託回報未綁定，解綁跳過 "
+                msg0 = "ℹ️【回報解綁】委託/成交回報函數未綁定，解綁跳過 "
                 utils.output_msg_log(msg0,self.logger,logging.INFO)
                 return  msg0                            
             self.api.unsubscribe_order()  # 永豐官方標準解綁 - 註銷訂閱，徹底停止接收回報 (優選)
             self.api.set_order_callback(lambda stat, msg: None)
             self.order_callback_binded = False # 狀態標記為未綁定
             time.sleep(1)
-            msg0= "✅ 【回報解綁】委託/成交回報函數解綁 成功，停止接收所有回報"
+            msg0= "✅【回報解綁】委託/成交回報函數解綁 成功，停止接收所有回報"
         except Exception as e:
-            msg0= f"❌ 【回報解綁】委託/成交回報函數解綁 失敗 | 錯誤：{str(e)}"
+            msg0= f"❌【回報解綁】委託/成交回報函數解綁 失敗 | 錯誤：{str(e)}"
         finally:
-            utils.output_msg_log(msg0,self.logger,logging.INFO)
+            #utils.output_msg_log(msg0,self.logger,logging.INFO)
             return msg0         
     # --歷史行情數據--------------------------------------------------------------#
     def get_Kbars(self, date:datetime.date, ccode:str): # 取得指定日期的小台指 1分K線數據

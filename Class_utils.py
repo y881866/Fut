@@ -384,17 +384,17 @@ class APIInitializer:                                   # 專責：API初始化�
         self.spfapi = None
         self._init_steps = [
             ("proc_login", "帳號登入"),
-            ("subscribe_MXFcode", "訂閱商品代號"),
+            ("subscribe_MXFcode",   "訂閱商品代號"),
             ("bind_quote_callback", "綁定行情回調"),
-            ("bind_order_callbacks", "綁定委託回調"),        ]
+            ("bind_order_callbacks","綁定委託回調"),        ]
     def initialize(self):                               # 執行完整的API初始化流程，回傳 spfapi 實例
+        import Class_SPFAPI
         try:
             # 1. 建立API實例
             import Class_SPFAPI
             self.spfapi = Class_SPFAPI.SPFAPI(self.global_params)
-            utils.global_state.spfapi = self.spfapi
+            global_state.spfapi = self.spfapi
             self._log("✅ API 實例化成功", "T0_mg2")
-            
             # 2. 執行初始化步驟
             for method_name, desc in self._init_steps:
                 self._log(f"⏰ {desc}...", "T0_mg2")
@@ -405,14 +405,13 @@ class APIInitializer:                                   # 專責：API初始化�
         except Exception as e:
             self._log(f"❌ API初始化失敗: {e}", "T0_mg1", {"color": "red"})
             raise
-    def cleanup(self):
-        """清理API資源"""
+    def cleanup(self):                                  # 清理API資源
         if self.spfapi:
             try:
                 self._log("🔌 正在關閉API連接...", "T0_mg1")
                 self.spfapi.proc_logout()
                 self.spfapi = None
-                utils.global_state.spfapi = None
+                global_state.spfapi = None
                 self._log("✅ API資源清理完成", "T0_mg1")
             except Exception as e:
                 self._log(f"⚠️ API清理異常: {e}", "T0_mg1", {"color": "red"})
@@ -425,7 +424,7 @@ class APIInitializer:                                   # 專責：API初始化�
             else:
                 self.logger.info(message)   
         if field_id:
-            utils.global_state.update_specific_field(field_id, message, style or {})
+            global_state.update_specific_field(field_id, message, style or {})
 # --------------------------------------------------------------------------#
 # 06.線程管理專責類別
 class ThreadManager:                                    # 專責：啟動、監控、等待所有交易線程
@@ -436,6 +435,10 @@ class ThreadManager:                                    # 專責：啟動、監�
         self.logger = logger or logging.getLogger('THREAD_MGR')
         self.SHUTDOWN_TIMEOUT = 10
         self.threads = []
+        import T1_market_data
+        import T2_execute_signal
+        import T3_proc_callback
+        import T4_strategy
         self._thread_configs = [
             ("T1", T1_market_data.T1_get_market_data,   (spfapi, global_params)),
             ("T2", T2_execute_signal.T2_execute_signal, (spfapi, global_params)),
@@ -464,9 +467,18 @@ class ThreadManager:                                    # 專責：啟動、監�
                 alive_threads.append(thread.name)
                 self._log(f"⚠️ {thread.name} 未在 timeout 內結束", "T0_mg1")
         return alive_threads  # 回報哪些沒結束
-    def stop_all(self):                                 # 強制停止所有線程（緊急情況）
-        self._log("🛑 停止所有線程...", "T0_mg1")
-        utils.global_state.flg_close = True
+    def wait_for_completion(self):                      # 等待所有線程自然結束（沒有 timeout）
+        for thread in self.threads:
+            thread.join()  # 無 timeout，等到天荒地老
+        logger.info("✅ 所有線程已自然結束")
+    def stop_all(self, set_flg_close=True):             # 停止所有線程
+        # set_flg_close: 是否設定 flg_close
+        #                - True: 錯誤或用戶關閉時（會通知 T5）
+        #                - False: 正常結束時（不影響 T5）
+        self._log("🛑 停止所有線程...", "T0_mg1")        
+        # 只有在需要時才設定 flg_close
+        if set_flg_close:
+            utils.global_state.flg_close = True    
         return self.wait_all(timeout=5)
     def _log(self, message, field_id=None, style=None): # 內部日誌統一處理
         if self.logger:
@@ -477,7 +489,7 @@ class ThreadManager:                                    # 專責：啟動、監�
             else:
                 self.logger.info(message)
         if field_id:
-            utils.global_state.update_specific_field(field_id, message, style or {})
+            global_state.update_specific_field(field_id, message, style or {})
 # --------------------------------------------------------------------------#
 # --------------------------------------------------------------------------#
 # 共享工具函数
@@ -595,3 +607,24 @@ def load_single_timeframe_data(config):                             # 載入單�
     data_m1 = create_data_feed(df_m1, name='MXF_M1')
     logger.info("✅ 單一時間框架數據載入完成")
     return data_m1
+def get_current_time(global_params):                                # 智慧取得當前時間
+    tick_time = global_state.g_latest_tick_dt0
+    # 模擬盤：用 tick 時間
+    if global_params.simu: return tick_time         
+    # 實盤：有 tick 就用 tick，沒有就用 now
+    if tick_time:
+        if (datetime.datetime.now() - tick_time).total_seconds() < 30:
+            return tick_time
+    # tick 太久沒更新，用系統時間
+    return datetime.datetime.now()
+def get_tstr(global_params=None):                                   # 取得當前時間字串（HH:MM:SS）
+    # global_params: 如果提供，會根據模式選擇時間來源
+    #                如果沒有提供，直接用 global_state.g_latest_tick_dt0
+    if global_params:
+        current_time = get_current_time(global_params)
+    else:
+        current_time = global_state.g_latest_tick_dt0
+    return current_time.strftime('%H:%M:%S')
+
+
+

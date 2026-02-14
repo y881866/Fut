@@ -82,7 +82,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
                     font_name = matplotlib.font_manager.FontProperties(fname=font_path).get_name()
                     matplotlib.rcParams['font.sans-serif'] = [font_name, 'DejaVu Sans']
                     matplotlib.rcParams['axes.unicode_minus'] = False
-                    utils.output_msg_log("✅ 成功加載中文字體: {font_name}", self.logger, logging.INFO) 
+                    utils.output_msg_log(f"✅ 成功加載中文字體: {font_name}", self.logger, logging.INFO) 
                     return
                 except:
                     continue
@@ -490,11 +490,11 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         self.Bind(wx.EVT_TIMER, self.on_timer, self.timer)  
         self.timer.Start(1000)
         # 設定 時間到(13:46) 自動關閉GUI   (暫時停用) 
-        if auto_close_seconds > 0:
-            self.close_timer = wx.Timer(self)
-            self.Bind(wx.EVT_TIMER, self.on_auto_close, self.close_timer)
-            self.close_timer.Start(auto_close_seconds * 1000, oneShot=True)
-            utils.output_msg_log(f"⏰ GUI自動關閉定時器設置: {auto_close_seconds}秒後關閉", self.logger)
+        #if auto_close_seconds > 0:
+        #    self.close_timer = wx.Timer(self)
+        #    self.Bind(wx.EVT_TIMER, self.on_auto_close, self.close_timer)
+        #    self.close_timer.Start(auto_close_seconds * 1000, oneShot=True)
+        #    utils.output_msg_log(f"⏰ GUI自動關閉定時器設置: {auto_close_seconds}秒後關閉", self.logger)
         # 右面板顯示刷新 5秒
         self.kline_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.update_kline_chart, self.kline_timer)
@@ -570,6 +570,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
     def on_close(self, event):                                      # 關閉窗口事件
         self.close()
     def on_close_button_click(self, event):                         # 關閉按鈕
+        utils.output_msg_log(f"📌 GUI窗口 手動關閉", self.logger) 
         self.close()
     def on_auto_close(self, event):                                 # 自動關閉事件
         utils.output_msg_log(f"⏰ GUI自動關閉時間已到", self.logger)

@@ -136,13 +136,12 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
         utils.global_state.update_specific_field(field, msg0)   
         return success
     # 主循環 -----------------------------------------------------------#
-    t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
-    msg0 = f"✅ T2啟動中({t_str})等待T4交易信號...|合約:{CONTRACT_CODE} 手數:{TRADE_HAND}"                  
+    msg0 = f"✅ T2啟動中({utils.get_tstr(global_params)})等待T4交易信號...|合約:{CONTRACT_CODE} 手數:{TRADE_HAND}"                  
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T2_mg1", msg0)
     last_heartbeat = time.time()                    # 心跳日志计数器（每5分钟记录一次）
     while not utils.global_state.flg_close:
-        if datetime.datetime.now() > t0.tm_t2_end:
+        if utils.get_current_time(global_params) > t0.tm_t2_end:
             utils.output_msg_log(f"⏰ T2 結束時間已到 ({t0.tm_t2_end.strftime('%H:%M')})，自動結束", logger)
             break
         try:
@@ -151,8 +150,7 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
                 utils.global_state.q_t4_to_t2.task_done()
             except queue.Empty:
                 if time.time() - last_heartbeat >= 300:         # 心跳日誌（每 5 分鐘）
-                    t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
-                    msg0 = f"💓 T2運行中({t_str})等待T4交易信號..."
+                    msg0 = f"💓 T2運行中({utils.get_tstr(global_params)})等待T4交易信號..."
                     #utils.output_msg_log(msg0, logger)
                     utils.global_state.update_specific_field("T2_mg1", msg0)
                     last_heartbeat = time.time()
@@ -161,8 +159,7 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
             action = signal.get("action")
             reason = signal.get("reason", "")
             price  = signal.get("price", 0)
-            t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S') 
-            mmm = f"|{action} |@{price:.0f} |{reason} |{t_str} "
+            mmm = f"|{action} |@{price:.0f} |{reason} |{utils.get_tstr(global_params)} "
             msg0 = f"📨 T2收到信號 {mmm} "
             utils.output_msg_log(msg0, logger)
             utils.global_state.update_specific_field("T2_mg1", msg0)
@@ -180,7 +177,6 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
             utils.global_state.update_specific_field("T2_mg1", msg0)
             time.sleep(3)
     # 結束
-    t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
-    msg0 = f"🛑 T2線程結束{t_str}"
+    msg0 = f"🛑 T2線程結束{utils.get_tstr(global_params)}"
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T2_mg1", msg0)

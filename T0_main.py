@@ -52,13 +52,14 @@ def _init_global_params(simu, d_str, logger):   # 初始化全局參數（主程
         utils.output_msg_log(f"🧪 模擬盤模式，使用測試日期: {dt}", logger)
     else:
         utils.output_msg_log(f"🚀 實盤模式，使用今天日期", logger)
-    global_params.initialize_t0()
+    global_params.init_t0()
     global_params.validate()
     utils.global_state.global_params = global_params
+    utils.global_state.g_latest_tick_dt0 = global_params.t0.tm_0840 
     return global_params
 def _create_gui(t0, logger):                    # 建立 GUI（主程式專責）
     auto_close_seconds = 300
-    now = datetime.datetime.now()
+    now = utils.global_state.g_latest_tick_dt0
     if now < t0.tm_end:
         auto_close_seconds = (t0.tm_end - now).total_seconds()
         utils.output_msg_log(f"⏰ GUI 將在 {t0.tm_end.strftime('%H:%M:%S')} 自動關閉", logger)
@@ -67,7 +68,6 @@ def _create_gui(t0, logger):                    # 建立 GUI（主程式專責�
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T0_mg1", msg0)
     return gui
-
 # ----------------------------------------------------------------------------------------
 class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
     def __init__(self,global_params, gui):
@@ -75,6 +75,7 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
         self.name = "BusinessLogic"
         self.spfapi =  None  # 明確聲明為實例變量
         self.logger = logging.getLogger('BLogTrd')
+        self.global_params = global_params
         self.simu = global_params.simu
         self.gui  = gui
         self.api_initializer = None
@@ -88,11 +89,12 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
             self._wait_for_market_open(t0)
             # 3. API初始化（委託給 APIInitializer）
             self.api_initializer = utils.APIInitializer(self.global_params, self.logger)
-            spfapi = self.api_initializer.initialize()
+            self.spfapi = self.api_initializer.initialize()
             # 4. 啟動交易線程（委託給 ThreadManager）
-            self.thread_manager = utils.ThreadManager(spfapi, self.global_params, self.gui, self.logger)
+            self.thread_manager = utils.ThreadManager(self.spfapi, self.global_params, self.gui, self.logger)
             self.thread_manager.start_all()
-            self.thread_manager.wait_all()
+            #self.thread_manager.wait_all()
+            self.thread_manager.wait_for_completion()
         except utils.TradingSystemError as e:
             self._handle_error(f"❌ 系統錯誤: {e}")
         except Exception as e:
@@ -110,7 +112,7 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
         utils.output_msg_log("🧹 開始清理資源...", self.logger)
         # 1. 先停止所有線程
         if self.thread_manager:
-            self.thread_manager.stop_all()
+            self.thread_manager.stop_all(set_flg_close=False)
         # 2. 再清理API資源
         if self.api_initializer:
             self.api_initializer.cleanup()
@@ -118,22 +120,20 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
 # ---------------------------------------------------------------------------------------------------------#
 def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程控制
     # 1. 設定參數
-    d_str = '2025-05-26'
+    d_str = '2025-12-31'
     simu = True     # 模擬盤
-    # 2. 設定日誌
-    logger = setup_logging()
-    # 3. 初始化 GlobalParams（主程式唯一負責）
+    # 2. 初始化 GlobalParams（主程式唯一負責）
     global_params = _init_global_params(simu, d_str, logger)
-    # 4. 建立 GUI
+    # 3. 建立 GUI
+    app = wx.App()
     gui = _create_gui(global_params.t0, logger)
-    # 5. 啟動業務線程管理
+    # 4. 啟動業務線程管理
     business_thread = BusinessLogicThread(global_params, gui)
     business_thread.start()
-    # 6. 進入 GUI 主循環
-    app = wx.App()
+    # 5. 進入 GUI 主循環
     gui.Show()
     app.MainLoop()
-    # 7. GUI 關閉後，優雅關閉系統
+    # 6. GUI 關閉後，優雅關閉系統
     logger.info("📌 GUI 已關閉，等待線程結束...")
     utils.global_state.flg_close = True
     business_thread.join(timeout=5)
@@ -141,7 +141,6 @@ def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程
         logger.warning("⚠️ 業務線程未正常結束")
         # 可以選擇強制結束或其他處理    
     logger.info("✅ 主程式結束")
-
 
 # -----------------------------------------------------------------------------------------------#
 if __name__ == "__main__":

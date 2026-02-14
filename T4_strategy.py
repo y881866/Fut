@@ -408,14 +408,12 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
     # GUI初始化 -------------------------------------------------------------
     mm1 = f"OR:{orb.or_start_time}~{orb.or_end_time}"
     mm2 = f"交易:{orb.trade_start}~{orb.trade_end}"
-    t_str =utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
-    msg0 = f"✅ T4啟動中({t_str})...|{mm1}  {mm2}"
+    msg0 = f"✅ T4啟動中({utils.get_tstr(global_params)})...|{mm1}  {mm2}"
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T4_mg1", msg0)
     utils.global_state.update_specific_field("T4_mg2", f"{mm1} | {mm2}")
     # 階段1：收集OR區間K線 ----------------------------------------------------#
-    t_str = utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
-    msg0 = f"✅ T4運行中({t_str})|階段1:等待OR區間 {mm1}"
+    msg0 = f"✅ T4運行中({utils.get_tstr(global_params)})|階段1:等待OR區間 {mm1}"
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T4_mg1", msg0)
     while not utils.global_state.flg_close and not or_calculated:
@@ -460,8 +458,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
             time.sleep(1)
     if utils.global_state.flg_close:  return
     # --- 階段2：主策略循環 -------------------------------------------------------#
-    t_str = utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
-    msg0 = f"✅ T4運行中({t_str})|階段2:策略運行中|{mm2}"
+    msg0 = f"✅ T4運行中({utils.get_tstr(global_params)})|階段2:策略運行中|{mm2}"
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T4_mg1", msg0)
     last_heartbeat = time.time()
@@ -471,13 +468,12 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
             utils.output_msg_log("緊急標記啟動,T4停止運行", logger, logging.WARNING)
             break
         # T4 線程結束時間
-        if datetime.datetime.now() > t0.tm_t4_end:
+        if utils.get_current_time(global_params) > t0.tm_t4_end:
             utils.output_msg_log(f"⏰ T4 結束時間已到 ({t0.tm_t4_end.strftime('%H:%M')})，自動結束", logger)
             break
         # 心跳日誌（每 5 分鐘）
         if time.time() - last_heartbeat >= 300: # 300
-            t_str=utils.global_state.g_latest_tick_dt0.strftime('%H:%M:%S')
-            msg0 = f"💓 T4運行中({t_str})...|階段2:策略運行中|{mm2}"
+            msg0 = f"💓 T4運行中({utils.get_tstr(global_params)})...|階段2:策略運行中|{mm2}"
             utils.output_msg_log(msg0, logger)
             utils.global_state.update_specific_field("T4_mg1", msg0 )  
             last_heartbeat = time.time()
@@ -514,6 +510,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                     msg0 = f"✅已平倉|{get_position_str()}@{exit_price}"
                     utils.output_msg_log(msg0, logger)
                     utils.global_state.update_specific_field("T4_mg4", msg+msg0, {"color": "blue"})
+                    gui.add_trade_marker(bar_index=kline['t'],  price=exit_price, marker_type= 'sell' if (current_pos == 1)  else 'buy' )
                 break       # 結束 T4
                 #continue
             history_klines.append(kline)
@@ -627,7 +624,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
                         utils.output_msg_log(msg0, logger)
                         utils.global_state.update_specific_field("T4_mg4", msg+msg0, {"color": "blue"})
                         bs = 'sell' if (current_pos == 1)  else 'buy'
-                        gui.add_trade_marker(bar_index=kline['t'],  price=exit_price, marker_type= bs )
+                        gui.add_trade_marker(bar_index=kline['t'],  price=exit_price, marker_type= 'sell' if (current_pos == 1)  else 'buy' )
                     break   # 結束 T4                                
         except Exception as e:
             utils.output_msg_log(f"T4策略異常: {e}", logger, logging.ERROR)
@@ -662,7 +659,7 @@ def T4_strategy_orb(global_params, gui): # T4主策略函數 - ORB開盤區間�
     else:
         avg_price = total_entry_price / trade_count_today if trade_count_today > 0 else 0
         pnl_ntd = orb.calc_pnl_ntd(daily_pnl_points, trade_count_today, avg_price)
-        msg0 = f"🛑 T4線程結束 | {trade_count_today}筆 | {daily_pnl_points:.1f}點 | {pnl_ntd:.0f} NTD"
+        msg0 = f"🛑 T4線程結束({utils.get_tstr(global_params)})|{trade_count_today}筆|{daily_pnl_points:.1f}點|{pnl_ntd:.0f} NTD"
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T4_mg1", msg0, {"color": "red" if utils.global_state.emergency_flag else "gray"})
     return
