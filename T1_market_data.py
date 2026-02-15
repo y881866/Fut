@@ -194,7 +194,7 @@ def T1_get_market_data(spfapi, global_params):              # T1主函數：即�
                 if global_params.simu:          # 模擬盤
                     try:
                         tick0 = next(tick_gen)
-                        time.sleep(0.2)
+                        time.sleep(0.05)
                     except StopIteration:
                         msg0 = "🏁 模擬數據播放完畢"
                         utils.global_state.update_specific_field("T1_1mk", msg0)

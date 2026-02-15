@@ -14,6 +14,20 @@ import sqlite3
 from typing import Iterator 
 logger = logging.getLogger('Utils  ')
 # --------------------------------------------------------------------------#
+# 01. 共用常數 （策略相關常數 - 所有策略共用)
+class StrategyConstants:            
+    # 持倉確認超時
+    OPEN_CONFIRM_TIMEOUT = 10       # 開倉確認超時（秒）
+    CLOSE_CONFIRM_TIMEOUT = 15      # 平倉確認超時（秒）
+    CLOSE_RETRY_MAX = 3             # 平倉重試次數
+    # 策略運行常數
+    HEARTBEAT_INTERVAL = 300        # 心跳日誌間隔（秒）
+    WAIT_CHECK_INTERVAL = 0.5       # 等待確認檢查間隔（秒）
+    # K線相關
+    OR_PERIOD = 30                   # OR 區間K線數量
+    FIXED_KLINE_COUNT = 300          # 固定顯示K線數量
+
+# --------------------------------------------------------------------------#
 # 02. 全局统一参数类（T1-T4所有参数集中管理）
 class GlobalParams:
     # 全局参数主类：嵌套各阶段子参数类，统一管理+阶段隔离

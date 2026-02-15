@@ -159,7 +159,7 @@ class SPFAPI:
             )                                                 # 建構訂單
             trade=self.api.place_order(contract, order)       # 下單           
             if self.simu:                                     # 模擬盤：無論 trade 返回什麼，都產生模擬成交回報
-                time.sleep(0.3)
+                #time.sleep(0.3)
                 order_id = trade.order.id if trade else f"SIM_{int(time.time()*1000)}"
                 simulated_trade = {
                     "id": order_id,
