@@ -6,13 +6,19 @@ data:
   db_path: '../data/fut01.db'    # 數據庫路徑（相對於 orb_backtrader 目錄）
   table_name: 'MXF01K'           # 資料表名稱
   start_date: '2023-01-01'       # 回測開始日期
-  end_date:   '2023-01-05'       # 回測結束日期
+  end_date:   '2023-01-05'       #
 
+# ========== 策略名域載入 ==========
+strategy_loader:
+  name:   'ORBStrategy'
+  module: 'strategies.strategy_orb'
+  class:  'ORBStrategy'
+ 
 # ========== 策略參數 ==========
 strategy:
   # Opening Range 設定
   or_start: '09:00'          # OR 開始時間
-  or_end: '09:30'            # OR 結束時間（取得 09:00-09:29 共 30 根）
+  or_end:   '09:30'          # OR 結束時間（取得 09:00-09:29 共 30 根）
   or_min_range: 35           # OR 最小範圍（點）
   or_max_range: 155          # OR 最大範圍（點） # 130
   
@@ -99,6 +105,7 @@ output:
   # 圖表設定
   charts_dir: 'charts'                      # 圖表子目錄
   save_chart: false                         # 是否自動保存圖表
+
 
 # ========== 參數優化設定 ==========
 optimization:

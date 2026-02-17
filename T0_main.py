@@ -10,7 +10,7 @@
 #              Class_utils              全局狀態管理、工具函數
 #
 # 版本:         2026/02/13               測試後 首次完成基礎修改 
-# ----------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------------------
 import time
 import datetime
 import threading
@@ -22,14 +22,9 @@ import wx
 # ----------------------------------------------------------------------------------------
 import Class_SPFAPI
 import Class_utils as utils
-import T1_market_data
-import T2_execute_signal
-import T3_proc_callback
-import T4_strategy
 import T5_trading_gui
-
 # ----------------------------------------------------------------------------------------
-def setup_logging():                            # 設定日誌系統，回傳 T0_main 的 logger"""
+def setup_logging():                            # 設定日誌系統，回傳 T0_main 的 logger
     log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
     os.makedirs(log_dir, exist_ok=True)
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -37,13 +32,11 @@ def setup_logging():                            # 設定日誌系統，回傳 T0
     logging.basicConfig(
         filename=log_filename,
         level=logging.DEBUG,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    )
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'  )
     logger = logging.getLogger('T0_main')
     utils.output_msg_log(f"✅ 日誌配置完成, 檔案路徑:{log_filename}", logger, logging.INFO)
     return logger
-logger = setup_logging()                        # 立即執行日誌設定！
-def _init_global_params(simu, d_str, logger):   # 初始化全局參數（主程式專責）
+def _init_global_params(simu, d_str,logger):    # 初始化全局參數（主程式專責）
     global_params = utils.GlobalParams()
     global_params.simu = simu
     if simu:
@@ -122,9 +115,10 @@ def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程
     # 1. 設定參數
     d_str = '2025-12-31'
     simu = True     # 模擬盤
+    logger = setup_logging() 
     # 2. 初始化 GlobalParams（主程式唯一負責）
-    global_params = _init_global_params(simu, d_str, logger)
-    # 3. 建立 GUI
+    global_params = _init_global_params(simu, d_str,logger)
+     # 3. 建立 GUI
     app = wx.App()
     gui = _create_gui(global_params.t0, logger)
     # 4. 啟動業務線程管理
@@ -141,7 +135,6 @@ def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程
         logger.warning("⚠️ 業務線程未正常結束")
         # 可以選擇強制結束或其他處理    
     logger.info("✅ 主程式結束")
-
 # -----------------------------------------------------------------------------------------------#
 if __name__ == "__main__":
     main()

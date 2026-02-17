@@ -1,6 +1,6 @@
 # 名稱:         Class_utils.py 共享工具模块
 # 功能:         包含全局参数定义、共享函数和全局变量
-# 版本:         _05:20251227 (第三批全局变量封装：行情数据相关)
+# 版本:         _06:20260216 (配合重構修改)
 # --------------------------------------------------------------------------#
 # 01. 导入依赖库  
 import logging
@@ -11,11 +11,11 @@ import datetime
 import time
 import os
 import sqlite3
+from abc import ABC, abstractmethod
 from typing import Iterator 
 logger = logging.getLogger('Utils  ')
 # --------------------------------------------------------------------------#
-# 01. 共用常數 （策略相關常數 - 所有策略共用)
-class StrategyConstants:            
+class StrategyConstants:                                # 共用常數 （策略相關常數 - 所有策略共用)         
     # 持倉確認超時
     OPEN_CONFIRM_TIMEOUT = 10       # 開倉確認超時（秒）
     CLOSE_CONFIRM_TIMEOUT = 15      # 平倉確認超時（秒）
@@ -26,10 +26,65 @@ class StrategyConstants:
     # K線相關
     OR_PERIOD = 30                   # OR 區間K線數量
     FIXED_KLINE_COUNT = 300          # 固定顯示K線數量
-
+class StrategyContext:                                  # 策略的執行環境
+    def __init__(self, logger, global_params):
+        self.logger = logger
+        self.t0 = global_params.t0
+        # 未來可擴充：AI接口、回測工具等
+class BaseStrategy(ABC):                                # 所有策略必須繼承的基底類別
+    def __init__(self, context):
+        self.context = context
+        self.logger = context.logger
+        self.name = "BaseStrategy"
+        # 策略狀態
+        self.entry_price = None
+        self.entry_bar_index = None
+        self.trailing_stop = None
+        self.stop_type = None
+        self.max_profit = None
+        self.history_klines = []                # 策略自己維護
+        # 統計 (由T4主程式更新，策略可讀)
+        self.trade_count_today = 0
+        self.daily_pnl_points = 0
+    # ===== 抽象方法：子類別必須實作 =====
+    @abstractmethod
+    def on_kline(self, kline, current_pos): pass        # 每根K線到來時呼叫             # 回傳: signal dict 或 None
+    @abstractmethod
+    def on_confirm_success(self, signal):   pass        # 確認成功後的回呼，由 T4 呼叫    # 策略在此更新內部狀態    
+    @abstractmethod
+    def _clear_entry_state(self):           pass        # 清空進場狀態
+    @abstractmethod
+    def _get_latest_price(self):            pass        # 取得最新價格（用於重試）
+    @abstractmethod
+    def get_params(self):                   pass        # 回傳當前所有參數
+    @abstractmethod
+    def set_params(self, params_dict):      pass        # 設定參數    
+    # ===== 共用工具方法 =====
+    def wait_for_position_confirm(self, expected_pos, timeout_sec, action_desc):    # 等待持倉確認 (polling) - 供 T4 呼叫
+        start = time.time()
+        self.logger.info(f"等待{action_desc}確認 | 預期:{expected_pos} | 超時:{timeout_sec}秒")
+        while time.time() - start < timeout_sec:
+            if global_state.g_position == expected_pos:
+                self.logger.info(f"{action_desc}確認成功 | 耗時:{time.time()-start:.1f}秒")
+                return True
+            time.sleep(StrategyConstants.WAIT_CHECK_INTERVAL)
+        self.logger.warning(f"{action_desc}確認超時")
+        return False
+    def get_position(self):                     # 取得當前持倉
+        return global_state.g_position
+    def get_position_str(self):                 # 取得持倉文字說明
+        pos = self.get_position()
+        return {1: "多單", -1: "空單", 0: "空倉"}.get(pos, "未知")
+    def reset(self):                            # 重置策略狀態 (新的一天)
+        self.entry_price = None
+        self.entry_bar_index = None
+        self.trailing_stop = None
+        self.stop_type = None
+        self.max_profit = None
+        self.history_klines = []
+        # 統計由 T4 重置
 # --------------------------------------------------------------------------#
-# 02. 全局统一参数类（T1-T4所有参数集中管理）
-class GlobalParams:
+class GlobalParams:                                     # 全局统一参数类（T1-T4所有参数集中管理）
     # 全局参数主类：嵌套各阶段子参数类，统一管理+阶段隔离
     def __init__(self):
         self.simu_date = None
@@ -52,9 +107,9 @@ class GlobalParams:
             self.tm_1345 = datetime.datetime.combine(self.today, datetime.time(13, 45, 0))
             self.tm_end  = self.tm_1345 + datetime.timedelta(seconds=30) 
             self.tm_t1_end = self.tm_1345 + datetime.timedelta(minutes=1)                     # 13:46 
-            self.tm_t2_end = datetime.datetime.combine(self.today, datetime.time(13, 1, 0))   # 13:01
-            self.tm_t3_end = datetime.datetime.combine(self.today, datetime.time(13, 5, 0))   # 13:02
-            self.tm_t4_end = datetime.datetime.combine(self.today, datetime.time(13, 1, 0))   # 13:01
+            self.tm_t2_end = datetime.datetime.combine(self.today, datetime.time(13, 5, 0))   # 13:05
+            self.tm_t3_end = datetime.datetime.combine(self.today, datetime.time(13, 5, 0))   # 13:05
+            self.tm_t4_end = datetime.datetime.combine(self.today, datetime.time(13, 5, 0))   # 13:05
     class T1Params:  # 嵌套子类：T1阶段参数（K线生成）
         def __init__(self):
             self.kline_interval      = 60          # K线周期（秒，默认1分钟）
@@ -109,9 +164,7 @@ class GlobalParams:
         assert self.t2.order_timeout > 0, "订单超时时间必须大于0"
         assert self.t2.max_order_retries >= 0, "重试次数不能为负"
         #print("✅ 全局参数校验通过！")
-# --------------------------------------------------------------------------#
-# 03. 全局状态管理类（第三批封装：核心控制变量、通信队列、持仓和行情数据）
-class GlobalState:
+class GlobalState:                                      # 全局状态管理类（第三批封装：核心控制变量、通信队列、持仓和行情数据）
     _instance = None
     _lock = threading.Lock()
     def __new__(cls):
@@ -372,11 +425,9 @@ class GlobalState:
     def gui_kline_append(self, kline):  # 添加一根K線到歷史（線程安全）
         with self._gui_kline_lock:      
             self._gui_kline.append(kline)
+global_state = GlobalState()                            # 全局状态实例（单例模式）
 # --------------------------------------------------------------------------#
-# 全局状态实例（单例模式）
-global_state = GlobalState()
-# --------------------------------------------------------------------------#
-# 05.交易系統錯誤類別
+# 交易系統錯誤類別
 class TradingSystemError(Exception):                    # 交易系統基礎錯誤
     pass
 class ConfigError(TradingSystemError):                  # 配置錯誤（config.yaml、JSON等）
@@ -390,8 +441,7 @@ class SignalError(TradingSystemError):                  # 信號格式錯誤
 class DataError(TradingSystemError):                    # 數據錯誤（K線、tick等）
     pass
 # --------------------------------------------------------------------------#
-# 05. API初始化專責類別
-class APIInitializer:                                   # 專責：API初始化、登入、訂閱、綁定回調 
+class APIInitializer:                                   # API初始化專責類別：API初始化、登入、訂閱、綁定回調 
     def __init__(self, global_params, logger=None):
         self.global_params = global_params
         self.logger = logger or logging.getLogger('API_INIT')
@@ -439,9 +489,7 @@ class APIInitializer:                                   # 專責：API初始化�
                 self.logger.info(message)   
         if field_id:
             global_state.update_specific_field(field_id, message, style or {})
-# --------------------------------------------------------------------------#
-# 06.線程管理專責類別
-class ThreadManager:                                    # 專責：啟動、監控、等待所有交易線程
+class ThreadManager:                                    # 線程管理專責類別：啟動、監控、等待所有交易線程
     def __init__(self, spfapi, global_params, gui, logger=None):
         self.spfapi = spfapi
         self.global_params = global_params
@@ -457,13 +505,8 @@ class ThreadManager:                                    # 專責：啟動、監�
             ("T1", T1_market_data.T1_get_market_data,   (spfapi, global_params)),
             ("T2", T2_execute_signal.T2_execute_signal, (spfapi, global_params)),
             ("T3", T3_proc_callback.T3_proc_callback,   (spfapi, global_params)),
-            ("T4", T4_strategy.T4_strategy_orb,         (global_params, gui)),        ]
+            ("T4", T4_strategy.T4_strategy,             (global_params, gui)),        ]
     def start_all(self):    # 啟動所有交易線程
-        import T1_market_data
-        import T2_execute_signal
-        import T3_proc_callback
-        import T4_strategy
-        
         for name, target, args in self._thread_configs:
             thread = threading.Thread(target=target, args=args, name=name, daemon=True)
             thread.start()
@@ -492,7 +535,7 @@ class ThreadManager:                                    # 專責：啟動、監�
         self._log("🛑 停止所有線程...", "T0_mg1")        
         # 只有在需要時才設定 flg_close
         if set_flg_close:
-            utils.global_state.flg_close = True    
+            global_state.flg_close = True    
         return self.wait_all(timeout=5)
     def _log(self, message, field_id=None, style=None): # 內部日誌統一處理
         if self.logger:
@@ -504,7 +547,6 @@ class ThreadManager:                                    # 專責：啟動、監�
                 self.logger.info(message)
         if field_id:
             global_state.update_specific_field(field_id, message, style or {})
-# --------------------------------------------------------------------------#
 # --------------------------------------------------------------------------#
 # 共享工具函数
 def date_range(start_date: datetime.date | datetime.datetime, end_date: datetime.date | datetime.datetime, delta: datetime.timedelta) -> Iterator[datetime.date | datetime.datetime]:

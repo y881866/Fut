@@ -3,7 +3,7 @@
 
 ✅ 虛擬環境
 source /home/yar/Python/Fut/.venv/bin/activate
-
+faketime '2025-12-31 08:40:00' python T0_main.py
 #-----------------------------------------------------------------------------
 ✅ 最終確認
 bashcd /home/yar/Python/Fut

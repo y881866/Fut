@@ -18,8 +18,8 @@ DISPLAY_CONFIG = {
     
     # ========== T1:行情資料 ==========
     "T1_mg1": {"panel":"left", "section":"行情區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
-    "T1_pri": {"panel":"left", "section":"行情區", "row":2, "col":0, "label":"價格", "color":"red",   "width":180},
-    "T1_tik": {"panel":"left", "section":"行情區", "row":2, "col":1, "label":"筆數", "color":"blue",  "width":180},
+    "T1_pri": {"panel":"left", "section":"行情區", "row":2, "col":0, "label":"價格", "color":"red",   "width":187},
+    "T1_tik": {"panel":"left", "section":"行情區", "row":2, "col":1, "label":"筆數", "color":"blue",  "width":187},
     "T1_1mk": {"panel":"left", "section":"行情區", "row":3, "col":0, "label":"分K", "color": "cyan",  "width":380},
     
     # ========== T2:交易執行 ==========
@@ -36,8 +36,10 @@ DISPLAY_CONFIG = {
     # ========== T4:策略訊號 ==========
     "T4_mg1": {"panel":"left", "section":"策略區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
     "T4_mg2": {"panel":"left", "section":"策略區", "row":2, "col":0, "label":"訊息", "color":"orange","width":380},
-    "T4_mg3": {"panel":"left", "section":"策略區", "row":3, "col":0, "label":"信號", "color":"blue",  "width":380},
-    "T4_mg4": {"panel":"left", "section":"策略區", "row":4, "col":0, "label":"止損", "color":"blue",  "width":380},
+    "T4_mg31": {"panel":"left", "section":"策略區", "row":3, "col":0, "label":"信號", "color":"blue", "width":280},
+    "T4_mg32": {"panel":"left", "section":"策略區", "row":3, "col":1, "label":"信號", "color":"blue", "width":100},
+    "T4_mg41": {"panel":"left", "section":"策略區", "row":4, "col":0, "label":"止損", "color":"blue", "width":280},
+    "T4_mg42": {"panel":"left", "section":"策略區", "row":4, "col":1, "label":"止損", "color":"blue", "width":100},
 }
 
 # 分區標題對映
