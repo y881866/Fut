@@ -268,204 +268,6 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         for spine in ax.spines.values():
             spine.set_visible(False)
         self.canvas.draw()
-    def calculate_macd(self, df, fast=12, slow=26, signal=9):       # 計算 MACD 指標
-        close = df['Close']
-        ema_fast = close.ewm(span=fast, adjust=False).mean()
-        ema_slow = close.ewm(span=slow, adjust=False).mean()
-        dif = ema_fast - ema_slow
-        dea = dif.ewm(span=signal, adjust=False).mean()
-        macd_hist = (dif - dea) * 2
-        return dif, dea, macd_hist
-    def draw_kline_chart(self, klines):                             # 繪製完整 K 線圖（K線 + 成交量 + MACD）
-        if not klines or len(klines) < 1:   return
-        try:
-            # 轉換為 DataFrame
-            df = pd.DataFrame(klines)
-            if not all(col in df.columns for col in ['t', 'o', 'h', 'l', 'c', 'v']):  return
-            df.set_index('t', inplace=True)
-            df = df.rename(columns={'o': 'Open', 'h': 'High', 'l': 'Low', 'c': 'Close', 'v': 'Volume'})
-            df = df[['Open', 'High', 'Low', 'Close', 'Volume']]
-            if len(df) > self.FIXED_KLINE_COUNT:
-                df = df.tail(self.FIXED_KLINE_COUNT)
-            # 計算技術指標
-            df['MA5'] = df['Close'].rolling(window=5).mean()
-            df['MA10'] = df['Close'].rolling(window=10).mean()
-            df['MA20'] = df['Close'].rolling(window=20).mean()
-            df['VOL_MA5'] = df['Volume'].rolling(window=5).mean()
-            df['VOL_MA10'] = df['Volume'].rolling(window=10).mean()
-            df['DIF'], df['DEA'], df['MACD'] = self.calculate_macd(df)
-            self.df = df       # 保存 DataFrame 供 trade marker 使用
-            
-            # 清除舊圖並創建子圖
-            self.figure.clear()
-            # 面板高度分配（從下到上）：
-            # - 時間標籤區:  0.00~0.19 (高度 0.19)
-            # - MACD:      0.20~0.34 (高度 0.14)
-            # - 成交量:     0.35~0.49 (高度 0.14)
-            # - K線:        0.50~0.94 (高度 0.44)
-            # - 頂部標題:    0.95~1.00 (高度 0.05)
-            ax_macd  = self.figure.add_axes([0.04, 0.20, 0.92, 0.14])  # MACD            
-            ax_vol   = self.figure.add_axes([0.04, 0.35, 0.92, 0.14])  # 成交量            
-            ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.44])  # K線
-            # 設定所有圖表共同屬性
-            for ax in [ax_kline, ax_vol, ax_macd]:
-                ax.set_facecolor(self.COLOR_BG)             
-                ax.set_xlim(-1, self.FIXED_KLINE_COUNT)     # 設定 X 軸（固定300格)
-            # 繪製 K 線 
-            self.plot_candlestick(ax_kline, df)
-            # 繪製均線 
-            x = range(len(df))
-            if len(df) >= 5:
-                ax_kline.plot(x, df['MA5'].values, color=self.COLOR_MA5, linewidth=1, label='MA5', alpha=0.9)
-            if len(df) >= 10:
-                ax_kline.plot(x, df['MA10'].values, color=self.COLOR_MA10, linewidth=1, label='MA10', alpha=0.9)
-            if len(df) >= 20:
-                ax_kline.plot(x, df['MA20'].values, color=self.COLOR_MA20, linewidth=1, label='MA20', alpha=0.9)
-            # 繪製 OR 區間線 
-            if self.or_range:
-                or_high, or_low = self.or_range
-                ax_kline.axhline(y=or_high, color=self.COLOR_OR_LINE, linestyle='--', linewidth=1.5, label=f'OR高:{or_high:.0f}')
-                ax_kline.axhline(y=or_low, color=self.COLOR_OR_LINE, linestyle='--', linewidth=1.5, label=f'OR低:{or_low:.0f}')
-            # 繪製停損線 
-            if self.stop_loss_price:
-                ax_kline.axhline(y=self.stop_loss_price, color=self.COLOR_STOP_LOSS, linestyle='-', linewidth=2, label=f'停損:{self.stop_loss_price:.0f}')
-            # 繪製進出場標記 
-            self._draw_trade_markers(ax_kline, ax_vol, ax_macd)
-            # 繪製成交量 
-            self.plot_volume(ax_vol, df)
-            if len(df) >= 5:
-                ax_vol.plot(x, df['VOL_MA5'].values, color=self.COLOR_VOL_MA5, linewidth=1, label='MA5')
-            if len(df) >= 10:
-                ax_vol.plot(x, df['VOL_MA10'].values, color=self.COLOR_VOL_MA10, linewidth=1, label='MA10')
-            # 繪製 MACD 
-            self.plot_macd(ax_macd, df)  
-
-
-
-            # 計算時間標籤位置（15分鐘間隔）和整點格線位置
-            tick_positions = []
-            tick_labels = []
-            hour_line_positions = []  # 整點格線位置
-            for i in range(len(df)):
-                dt = df.index[i]
-                # 08:45 開盤標記，或每 15 分鐘標記
-                if dt.minute % 30 == 0 or (dt.hour == 8 and dt.minute == 45):
-                    tick_positions.append(i)
-                    tick_labels.append(dt.strftime('%H:%M'))
-                    hour_line_positions.append(i)
-            # 繪製整點垂直格線（暗灰色）
-            for ax in [ax_kline, ax_vol, ax_macd]:
-                for pos in hour_line_positions:
-                    ax.axvline(x=pos, color='#555555', linestyle='-', linewidth=0.8, alpha=0.6)
-            
-            # 只在 MACD 面板顯示時間標籤
-            ax_kline.set_xticks(tick_positions)
-            ax_kline.set_xticklabels([])
-            ax_vol.set_xticks(tick_positions)
-            ax_vol.set_xticklabels([])
-            ax_macd.set_xticks(tick_positions)
-            ax_macd.set_xticklabels(tick_labels, fontsize=8, color=self.COLOR_TEXT, rotation=0)
-            
-            # 設定 Y 軸 =====
-            for ax in [ax_kline, ax_vol, ax_macd]:
-                ax.yaxis.tick_left()
-                ax.yaxis.set_label_position('left')
-                ax.tick_params(axis='y', colors=self.COLOR_TEXT, labelsize=9)
-                ax.grid(True, linestyle=':', alpha=0.3, color=self.COLOR_GRID)
-                ax.set_axisbelow(True)
-                for spine in ax.spines.values():
-                    spine.set_color('#444444')
-            
-            # Y 軸範圍
-            if len(df) > 0:
-                price_min, price_max = df['Low'].min(), df['High'].max()
-                price_margin = (price_max - price_min) * 0.05
-                ax_kline.set_ylim(price_min - price_margin, price_max + price_margin)
-                ax_vol.set_ylim(0, df['Volume'].max() * 1.1)
-                macd_max = max(abs(df['MACD'].max()), abs(df['MACD'].min()), 
-                              abs(df['DIF'].max()), abs(df['DIF'].min())) * 1.1
-                if abs(macd_max) < 0.001:  # 幾乎為零
-                    ax_macd.set_ylim(-1, 1)
-                else:
-                    ax_macd.set_ylim(-macd_max, macd_max)
-            
-            # 設定標題（含 O/H/L/持倉）=====
-            latest = df.iloc[-1]
-            first = df.iloc[0]
-            y_pri = utils.global_state.g_prev_refence
-            if y_pri == 0 : y_pri =  latest['Close']
-            price_change = latest['Close'] - y_pri
-            change_pct = (price_change / y_pri * 100) if y_pri > 0 else 0
-            color = self.COLOR_UP if price_change >= 0 else self.COLOR_DOWN
-            arrow = '▲' if price_change >= 0 else '▼'
-            pos0   = {1: '[多單]', -1: '[空單]', 0: '[空倉]'}.get(self.current_position, '[空倉]')
-            dt0    = df.index[-1].strftime('%Y-%m-%d %H:%M:%S')
-            open0  = f"{latest['Open']:6.0f}/{first['Open']:6.0f}"
-            high0  = f"{latest['High']:6.0f}/{df['High'].max():6.0f}"
-            low0   = f"{latest['Low']:6.0f}/{df['Low'].min():6.0f}"
-            close0 = f"{latest['Close']:6.0f}"
-            vol0   = f"{latest['Volume']:.0f}/{df['Volume'].sum():.0f}"
-            #kk0    = f"{len(df)}/{self.FIXED_KLINE_COUNT}"
-            diff0  = f"{arrow}{abs(price_change):.0f}({change_pct:+.2f}%)"
-            title  = (f" {dt0}      C:{close0} {diff0}       O:{open0}  H:{high0}  L:{low0}  V:{vol0}  pC:{y_pri} | POS:{pos0}")
-            ax_kline.set_title(title, fontsize=11, color=color, loc='left', pad=8, fontweight='bold')
-            
-            # 圖例
-            if ax_kline.get_legend_handles_labels()[1]:  # 有標籤
-                ax_kline.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=6)
-    
-            if ax_vol.get_legend_handles_labels()[1]:
-                ax_vol.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=2)
-
-            if ax_macd.get_legend_handles_labels()[1]:
-                ax_macd.legend(loc='upper left', fontsize=7, facecolor='#1E1E2E', edgecolor='#444444', labelcolor='white', framealpha=0.8, ncol=2)
-
-
-            # Y 軸標籤
-            ax_vol.set_ylabel('Vol', fontsize=8, color=self.COLOR_TEXT)
-            ax_macd.set_ylabel('MACD', fontsize=8, color=self.COLOR_TEXT)
-            
-            # 繪製等待區域分隔線
-            if len(df) < self.FIXED_KLINE_COUNT:
-                for ax in [ax_kline, ax_vol, ax_macd]:
-                    ax.axvline(x=len(df) - 0.5, color='#666666', linestyle='--', linewidth=1, alpha=0.5)
-            
-            self.canvas.draw()
-            
-        except Exception as e:
-            self.logger.warning(f"繪製K線圖失敗: {e}")
-            import traceback
-            traceback.print_exc()
-    def plot_candlestick(self, ax, df):                             # 繪製 K 線（台灣習慣：上漲紅、下跌綠）
-        for i in range(len(df)):
-            o, h, l, c = df['Open'].iloc[i], df['High'].iloc[i], df['Low'].iloc[i], df['Close'].iloc[i]
-            color = self.COLOR_UP if c >= o else self.COLOR_DOWN
-            
-            # 繪製影線
-            ax.plot([i, i], [l, h], color=color, linewidth=0.8)
-            
-            # 繪製實體
-            body_bottom = min(o, c)
-            body_height = abs(c - o)
-            if body_height > 0:
-                ax.bar(i, body_height, bottom=body_bottom, width=0.6, color=color, edgecolor=color)
-            else:
-                ax.plot([i-0.3, i+0.3], [c, c], color=color, linewidth=1)
-    def plot_volume(self, ax, df):                                  # 繪製成交量（淺灰藍色）
-        ax.bar(range(len(df)), df['Volume'].values, color=self.COLOR_VOL, alpha=0.7, width=0.6)
-    def plot_macd(self, ax, df):                                    # 繪製 MACD 指標
-        x = range(len(df))
-        
-        # 繪製 MACD 柱狀圖
-        colors = [self.COLOR_MACD_POS if v >= 0 else self.COLOR_MACD_NEG for v in df['MACD'].values]
-        ax.bar(x, df['MACD'].values, color=colors, alpha=0.7, width=0.6)
-        
-        # 繪製 DIF 和 DEA 線
-        ax.plot(x, df['DIF'].values, color=self.COLOR_MACD_DIF, linewidth=1, label='DIF')
-        ax.plot(x, df['DEA'].values, color=self.COLOR_MACD_DEA, linewidth=1, label='DEA')
-        
-        # 零軸線
-        ax.axhline(y=0, color='#666666', linestyle='-', linewidth=0.5)
     def set_widget_color(self, widget, color_name, foreground=True):# 設置控件顏色
         color_map = {
             "green": wx.Colour(0, 180, 0),
@@ -507,28 +309,36 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         self.process_field_updates()
         if utils.global_state.flg_close:
             self.close()
-    def update_kline_chart(self, event=None):                       # 更新 K 線圖
+    def update_kline_chart(self, event=None):                       # 更新 K 線圖 - 使用增強版資料
         try:
-            klines = utils.global_state.gui_kline_get
-            if callable(klines):
-                klines = klines()
+            # 1. 優先使用增強版K線
+            klines = None
+            if hasattr(utils.global_state, 'gui_kline_enhanced'):
+                klines = utils.global_state.gui_kline_enhanced
+                if klines:
+                    self.logger.debug(f"使用增強版K線，共 {len(klines)} 筆")
+            # 2. 向後兼容：如果沒有增強版，用原來的
+            #if not klines:
+            #    klines = utils.global_state.gui_kline_get
+            #    if callable(klines):
+            #        klines = klines()
+            #    if klines:
+            #        self.logger.debug("使用原始K線")
             current_count = len(klines) if klines else 0
-            
             self.kline_count_label.SetLabel(f"K線: {current_count}/{self.FIXED_KLINE_COUNT}")
-            
             symbol = utils.global_state.symbol
             if symbol:
                 self.symbol_label.SetLabel(str(symbol))
-            
             # 更新持倉狀態
             self.current_position = utils.global_state.g_position
-            
+            # 只有當K線數量變化時才重繪
             if current_count > 0 and current_count != self.last_kline_count:
                 self.last_kline_count = current_count
                 self.draw_kline_chart(klines)
-                
         except Exception as e:
             self.logger.warning(f"K線圖更新失敗: {e}")
+            import traceback
+            traceback.print_exc()
     def update_datetime_display(self, event):                       # 更新日期時間顯示
         #now = datetime.datetime.now()
         now = utils.global_state.g_latest_tick_dt0
@@ -567,7 +377,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             font = display.GetFont()
             font.SetWeight(wx.FONTWEIGHT_BOLD)
             display.SetFont(font)
-    def on_close(self, event):                                      # 關閉窗口事件
+    def on_close(self, event):                                      # 關閉窗口事件_add_legends
         self.close()
     def on_close_button_click(self, event):                         # 關閉按鈕
         utils.output_msg_log(f"📌 GUI窗口 手動關閉", self.logger) 
@@ -587,6 +397,319 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             utils.output_msg_log(f"📌 GUI窗口已關閉", self.logger)
         except Exception as e:
             utils.output_msg_log(f"❌ GUI關閉異常: {e}", self.logger, logging.ERROR)
+    # ------------------------------------------------------------------------------------------------------
+    def _prepare_data(self, klines):                                # 準備K線資料 - 直接使用 T1 的增強版K線
+        # T1 提供的增強版K線格式：
+        #   - 時間: 'Time' (datetime)
+        #   - 價格: 'Open', 'High', 'Low', 'Close' (int)
+        #   - 成交量: 'Volume' (int)
+        #   - 技術指標: 'MA5', 'MA10', 'MA20', 'VOL_MA5', 'VOL_MA10', 'DIF', 'DEA', 'MACD'
+        # Args:     klines: 增強版K線資料列表，每個元素為dict
+        # Returns:  DataFrame or None: 處理好的DataFrame
+
+        # 1. 基本驗證
+        if not klines:
+            self.logger.debug("_prepare_data: klines 為空")
+            return None
+        if len(klines) == 0:
+            self.logger.debug("_prepare_data: klines 長度為0")
+            return None
+        # 2. 轉換為DataFrame
+        try:
+            df = pd.DataFrame(klines)
+        except Exception as e:
+            self.logger.warning(f"_prepare_data: DataFrame轉換失敗 - {e}")
+            return None
+        # 3. 檢查必要欄位（使用標準名稱）
+        required_cols = ['Time', 'Open', 'High', 'Low', 'Close', 'Volume']
+        missing_cols = [col for col in required_cols if col not in df.columns]
+        if missing_cols:
+            self.logger.warning(f"_prepare_data: 缺少必要欄位 {missing_cols}")
+            return None
+        # 4. 設定時間索引
+        df = df.set_index('Time')
+        # 5. 限制顯示數量
+        if len(df) > self.FIXED_KLINE_COUNT:
+            df = df.tail(self.FIXED_KLINE_COUNT)
+            self.logger.debug(f"_prepare_data: 限制為最近 {self.FIXED_KLINE_COUNT} 筆K線")
+        # 6. 檢查技術指標是否存在（來自 T1）
+        indicator_cols = ['MA5', 'MA10', 'MA20', 'VOL_MA5', 'VOL_MA10', 'DIF', 'DEA', 'MACD']
+        existing_indicators = [col for col in indicator_cols if col in df.columns]
+        self.logger.debug(f"_prepare_data: 成功處理 {len(df)} 筆K線，包含指標: {existing_indicators}")
+        return df
+    def _setup_axes(self):                                          # 建立並初始化三個子圖
+        #   面板高度分配（從下到上）：
+        #   - MACD:      0.20~0.34 (高度 0.14)
+        #   - 成交量:     0.35~0.49 (高度 0.14)
+        #   - K線:        0.50~0.94 (高度 0.44)
+        #   - 頂部留白:    0.95~1.00 (高度 0.05) 給標題
+        # Returns:      tuple: (ax_macd, ax_vol, ax_kline) 三個子圖物件
+        # 建立三個子圖
+        ax_macd = self.figure.add_axes([0.04, 0.20, 0.92, 0.14])  # MACD
+        ax_vol = self.figure.add_axes([0.04, 0.35, 0.92, 0.14])   # 成交量
+        ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.44]) # K線       
+        # 設定所有圖表共同屬性
+        for ax in [ax_kline, ax_vol, ax_macd]:
+            ax.set_facecolor(self.COLOR_BG)              # 背景色
+            ax.set_xlim(-1, self.FIXED_KLINE_COUNT)      # 固定 X 軸範圍（300格）
+            ax.set_axisbelow(True)                       # 格線在資料下方
+        self.logger.debug(f"_setup_axes: 建立三個子圖完成")
+        return ax_macd, ax_vol, ax_kline
+    def plot_candlestick(self, ax, df):                             # 繪製 K 線（台灣習慣：上漲紅、下跌綠）
+        for i in range(len(df)):
+            o, h, l, c = df['Open'].iloc[i], df['High'].iloc[i], df['Low'].iloc[i], df['Close'].iloc[i]
+            color = self.COLOR_UP if c >= o else self.COLOR_DOWN
+            # 繪製影線
+            ax.plot([i, i], [l, h], color=color, linewidth=0.8)
+            # 繪製實體
+            body_bottom = min(o, c)
+            body_height = abs(c - o)
+            if body_height > 0:
+                ax.bar(i, body_height, bottom=body_bottom, width=0.6, color=color, edgecolor=color)
+            else:
+                ax.plot([i-0.3, i+0.3], [c, c], color=color, linewidth=1)
+    def plot_volume(self, ax, df):                                  # 繪製成交量（淺灰藍色）
+        ax.bar(range(len(df)), df['Volume'].values, color=self.COLOR_VOL, alpha=0.7, width=0.6)
+    def plot_macd(self, ax, df):                                    # 繪製 MACD 指標
+        x = range(len(df))
+        
+        # 繪製 MACD 柱狀圖
+        colors = [self.COLOR_MACD_POS if v >= 0 else self.COLOR_MACD_NEG for v in df['MACD'].values]
+        ax.bar(x, df['MACD'].values, color=colors, alpha=0.7, width=0.6)
+        
+        # 繪製 DIF 和 DEA 線
+        ax.plot(x, df['DIF'].values, color=self.COLOR_MACD_DIF, linewidth=1, label='DIF')
+        ax.plot(x, df['DEA'].values, color=self.COLOR_MACD_DEA, linewidth=1, label='DEA')
+        
+        # 零軸線
+        ax.axhline(y=0, color='#666666', linestyle='-', linewidth=0.5)
+    def _calculate_time_ticks(self, df):                            # 計算時間標籤和整點格線位置
+        # Args:       df: DataFrame with Time index
+        # Returns:    tuple: (tick_positions, tick_labels, hour_line_positions)
+        tick_positions = []
+        tick_labels = []
+        hour_line_positions = []
+        for i, dt in enumerate(df.index):
+            # 08:45 開盤標記，或每 30 分鐘標記
+            if dt.minute % 30 == 0 or (dt.hour == 8 and dt.minute == 45):
+                tick_positions.append(i)
+                tick_labels.append(dt.strftime('%H:%M'))
+                hour_line_positions.append(i)
+        return tick_positions, tick_labels, hour_line_positions
+    def _configure_axes(self, ax_kline, ax_vol, ax_macd, df):       # 設定座標軸屬性
+        # Args:
+        #    ax_kline: K線圖的子圖
+        #    ax_vol: 成交量子圖
+        #    ax_macd: MACD子圖
+        #    df: 包含所有資料的 DataFrame
+        # 1. 計算時間標籤位置和整點格線位置
+        tick_positions, tick_labels, hour_line_positions = self._calculate_time_ticks(df)
+        # 2. 繪製整點垂直格線（暗灰色）
+        for ax in [ax_kline, ax_vol, ax_macd]:
+            for pos in hour_line_positions:
+                ax.axvline(x=pos, color='#555555', linestyle='-', linewidth=0.8, alpha=0.6)
+        # 3. 設定 X 軸刻度
+        ax_kline.set_xticks(tick_positions)
+        ax_kline.set_xticklabels([])  # K線圖不顯示時間標籤
+        ax_vol.set_xticks(tick_positions)
+        ax_vol.set_xticklabels([])     # 成交量圖不顯示時間標籤
+        ax_macd.set_xticks(tick_positions)
+        ax_macd.set_xticklabels(tick_labels, fontsize=8, color=self.COLOR_TEXT, rotation=0)
+        # 4. 設定 Y 軸共同屬性
+        for ax in [ax_kline, ax_vol, ax_macd]:
+            ax.yaxis.tick_left()                          # Y軸刻度在左邊
+            ax.yaxis.set_label_position('left')           # Y軸標籤在左邊
+            ax.tick_params(axis='y', colors=self.COLOR_TEXT, labelsize=9)
+            ax.grid(True, linestyle=':', alpha=0.3, color=self.COLOR_GRID)
+            ax.set_axisbelow(True)                        # 格線在資料下方
+            # 設定邊框顏色
+            for spine in ax.spines.values():
+                spine.set_color('#444444')
+        # 5. 設定各子圖的 Y 軸範圍
+        if len(df) > 0:
+            # K線 Y 軸範圍
+            price_min = df['Low'].min()
+            price_max = df['High'].max()
+            price_margin = (price_max - price_min) * 0.05
+            ax_kline.set_ylim(price_min - price_margin, price_max + price_margin)
+            # 成交量 Y 軸範圍
+            ax_vol.set_ylim(0, df['Volume'].max() * 1.1)
+            # MACD Y 軸範圍
+            macd_values = pd.concat([df['MACD'], df['DIF'], df['DEA']])
+            macd_max = macd_values.abs().max() * 1.1
+            if macd_max < 0.001:  # 幾乎為零
+                ax_macd.set_ylim(-1, 1)
+            else:
+                ax_macd.set_ylim(-macd_max, macd_max)
+        # 6. 設定 Y 軸標籤
+        ax_vol.set_ylabel('Vol', fontsize=8, color=self.COLOR_TEXT)
+        ax_macd.set_ylabel('MACD', fontsize=8, color=self.COLOR_TEXT)
+        # 7. 繪製等待區域分隔線（如果資料不足300根）
+        if len(df) < self.FIXED_KLINE_COUNT:
+            for ax in [ax_kline, ax_vol, ax_macd]:
+                ax.axvline(x=len(df) - 0.5, color='#666666', 
+                        linestyle='--', linewidth=1, alpha=0.5)
+        self.logger.debug(f"_configure_axes: 座標軸設定完成")
+    def _set_chart_title(self, ax_kline, df):                       # 設定圖表標題（含最新價、漲跌、持倉）
+        latest = df.iloc[-1]
+        first = df.iloc[0]
+        # 取得參考價
+        y_pri = utils.global_state.g_prev_refence
+        if y_pri == 0:
+            y_pri = latest['Close']
+        # 計算漲跌
+        price_change = latest['Close'] - y_pri
+        change_pct = (price_change / y_pri * 100) if y_pri > 0 else 0
+        color = self.COLOR_UP if price_change >= 0 else self.COLOR_DOWN
+        arrow = '▲' if price_change >= 0 else '▼'
+        # 持倉狀態
+        pos_map = {1: '[多單]', -1: '[空單]', 0: '[空倉]'}
+        pos_text = pos_map.get(self.current_position, '[空倉]')
+        # 組裝標題字串
+        dt_str = df.index[-1].strftime('%Y-%m-%d %H:%M:%S')
+        open_str = f"{latest['Open']:6.0f}/{first['Open']:6.0f}"
+        high_str = f"{latest['High']:6.0f}/{df['High'].max():6.0f}"
+        low_str = f"{latest['Low']:6.0f}/{df['Low'].min():6.0f}"
+        close_str = f"{latest['Close']:6.0f}"
+        vol_str = f"{latest['Volume']:.0f}/{df['Volume'].sum():.0f}"
+        diff_str = f"{arrow}{abs(price_change):.0f}({change_pct:+.2f}%)"
+        title = (f" {dt_str}      C:{close_str} {diff_str}       "
+                f"O:{open_str}  H:{high_str}  L:{low_str}  "
+                f"V:{vol_str}  pC:{y_pri} | POS:{pos_text}")
+        ax_kline.set_title(title, fontsize=11, color=color, 
+                        loc='left', pad=8, fontweight='bold')
+    def _add_legends(self, ax_kline, ax_vol, ax_macd):              # 為三個子圖分別添加圖例
+        legend_kwargs = {
+            'loc': 'upper left',
+            'fontsize': 7,
+            'facecolor': '#1E1E2E',
+            'edgecolor': '#444444',
+            'labelcolor': 'white',
+            'framealpha': 0.8    }
+        # K線圖圖例（可多列顯示）
+        if ax_kline.get_legend_handles_labels()[1]:
+            ax_kline.legend(ncol=6, **legend_kwargs)
+        # 成交量圖圖例
+        if ax_vol.get_legend_handles_labels()[1]:
+            ax_vol.legend(ncol=2, **legend_kwargs)
+        # MACD圖圖例
+        if ax_macd.get_legend_handles_labels()[1]:
+            ax_macd.legend(ncol=2, **legend_kwargs)    
+    def _add_annotations(self, ax_kline, ax_vol, ax_macd, df):      # 加入標題、圖例、交易標記等註釋
+        # Args: ax_kline: K線圖的子圖
+        #       ax_vol: 成交量子圖
+        #       ax_macd: MACD子圖
+        #       df: 包含所有資料的 DataFrame
+        # 1. 繪製 OR 區間線
+        if self.or_range:
+            or_high, or_low = self.or_range
+            ax_kline.axhline(y=or_high, color=self.COLOR_OR_LINE, linestyle='--', linewidth=1.5, label=f'OR高:{or_high:.0f}')
+            ax_kline.axhline(y=or_low, color=self.COLOR_OR_LINE, linestyle='--',  linewidth=1.5, label=f'OR低:{or_low:.0f}')
+        # 2. 繪製停損線
+        if self.stop_loss_price:
+            ax_kline.axhline(y=self.stop_loss_price, color=self.COLOR_STOP_LOSS, linestyle='-', linewidth=2, label=f'停損:{self.stop_loss_price:.0f}')
+        # 3. 繪製進出場標記（使用原有的 _draw_trade_markers 方法）
+        self._draw_trade_markers(ax_kline, ax_vol, ax_macd)
+        # 4. 設定圖表標題（含最新價、漲跌、持倉）
+        self._set_chart_title(ax_kline, df)
+        # 5. 加入圖例
+        self._add_legends(ax_kline, ax_vol, ax_macd)
+        self.logger.debug("_add_annotations: 註釋加入完成")
+    def draw_kline_chart(self, klines):                             # 繪製完整 K 線圖（K線 + 成交量 + MACD）
+        # 1. 準備資料
+        df = self._prepare_data(klines)
+        if df is None or len(df) < 1:
+            
+            return
+        try:
+            self.df = df  # 保存 DataFrame 供 trade marker 使用
+            # 2. 清除舊圖並創建子圖
+            self.figure.clear()
+            ax_macd, ax_vol, ax_kline = self._setup_axes()
+            # 3. 繪製所有元件
+            self._plot_all_components(ax_kline, ax_vol, ax_macd, df)
+            # 4. 設定座標軸
+            self._configure_axes(ax_kline, ax_vol, ax_macd, df)
+            # 5. 加入標註
+            self._add_annotations(ax_kline, ax_vol, ax_macd, df)
+            # 6. 繪製
+            self.canvas.draw()
+        except Exception as e:
+            self.logger.warning(f"繪製K線圖失敗: {e}")
+            import traceback
+            traceback.print_exc()
+    def plot_candlestick_optimized(self, ax, df):                   # 優化版 K 線繪圖 - 使用集合繪圖減少迴圈
+        # Args:   ax: matplotlib 子圖物件
+        #         df: DataFrame 包含 Open, High, Low, Close
+        n = len(df)
+        if n == 0:    return
+        # 獲取資料陣列
+        opens = df['Open'].values
+        highs = df['High'].values
+        lows = df['Low'].values
+        closes = df['Close'].values
+        # 區分上漲和下跌
+        up_mask = closes >= opens
+        down_mask = ~up_mask
+        # 1. 繪製影線（所有K線一起畫，但顏色要分開）
+        # 上漲影線
+        if up_mask.any():
+            up_indices = [i for i in range(n) if up_mask[i]]
+            for i in up_indices:
+                ax.plot([i, i], [lows[i], highs[i]], 
+                        color=self.COLOR_UP, linewidth=0.8)
+        # 下跌影線
+        if down_mask.any():
+            down_indices = [i for i in range(n) if down_mask[i]]
+            for i in down_indices:
+                ax.plot([i, i], [lows[i], highs[i]], 
+                        color=self.COLOR_DOWN, linewidth=0.8)
+        # 2. 繪製上漲K線實體（一次畫全部）
+        if up_mask.any():
+            up_x = [i for i in range(n) if up_mask[i]]
+            up_bottom = [lows[i] for i in up_x]  # 上漲時實體從低點開始
+            up_height = [closes[i] - opens[i] for i in up_x]
+            ax.bar(up_x, up_height, bottom=up_bottom, 
+                width=0.6, color=self.COLOR_UP, edgecolor=self.COLOR_UP, align='edge')
+        # 3. 繪製下跌K線實體（一次畫全部）
+        if down_mask.any():
+            down_x = [i for i in range(n) if down_mask[i]]
+            down_bottom = [highs[i] for i in down_x]  # 下跌時實體從高點開始
+            down_height = [opens[i] - closes[i] for i in down_x]  # 高度為正
+            ax.bar(down_x, down_height, bottom=down_bottom, 
+                width=0.6, color=self.COLOR_DOWN, edgecolor=self.COLOR_DOWN, align='edge')
+        # 4. 處理實體為0的情況（十字線）
+        zero_body_mask = (closes == opens)
+        if zero_body_mask.any():
+            zero_x = [i for i in range(n) if zero_body_mask[i]]
+            for i in zero_x:
+                color = self.COLOR_UP if i in up_indices else self.COLOR_DOWN
+                ax.plot([i-0.3, i+0.3], [closes[i], closes[i]], 
+                        color=color, linewidth=1)
+        self.logger.debug(f"plot_candlestick_optimized: 繪製 {n} 根K線完成")
+    def _plot_all_components(self, ax_kline, ax_vol, ax_macd, df):  # 繪製所有圖表元件（使用優化版K線繪圖）
+        x = range(len(df))
+        # 1. 繪製 K 線（使用優化版方法）
+        self.plot_candlestick_optimized(ax_kline, df)
+        # 2. 繪製移動平均線
+        if len(df) >= 5:
+            ax_kline.plot(x, df['MA5'].values,  color=self.COLOR_MA5, linewidth=1, label='MA5', alpha=0.9)
+        if len(df) >= 10:
+            ax_kline.plot(x, df['MA10'].values, color=self.COLOR_MA10, linewidth=1, label='MA10', alpha=0.9)
+        if len(df) >= 20:
+            ax_kline.plot(x, df['MA20'].values, color=self.COLOR_MA20, linewidth=1, label='MA20', alpha=0.9)
+        # 3. 繪製成交量
+        self.plot_volume(ax_vol, df)
+        # 4. 繪製均量線
+        if len(df) >= 5:
+            ax_vol.plot(x, df['VOL_MA5'].values, color=self.COLOR_VOL_MA5, linewidth=1, label='VOL_MA5')
+        if len(df) >= 10:
+            ax_vol.plot(x, df['VOL_MA10'].values, color=self.COLOR_VOL_MA10, linewidth=1, label='VOL_MA10')
+        # 5. 繪製 MACD
+        self.plot_macd(ax_macd, df)
+        self.logger.debug(f"_plot_all_components: 繪製完成，共 {len(df)} 筆K線")
+
+
     # 外部調用接口 -------------------------------------------------- #
     def set_or_range(self, or_high, or_low):                        # 設定OR區間  (供 T4 調用)
         self.or_range = (or_high, or_low)
@@ -655,18 +778,38 @@ if __name__ == "__main__":
             l = min(o, c) - random.randint(0, 15)
             v = random.randint(100, 800)
             t = base_time + datetime.timedelta(minutes=i)
-            klines.append({'t': t, 'o': o, 'h': h, 'l': l, 'c': c, 'v': v})
+            
+            # 建立增強版K線（包含指標）
+            kline = {
+                'Time': t, 
+                'Open': o, 
+                'High': h, 
+                'Low': l, 
+                'Close': c, 
+                'Volume': v,
+                # 加入模擬的指標
+                'MA5': c - 5,
+                'MA10': c - 8,
+                'MA20': c - 12,
+                'VOL_MA5': v * 0.8,
+                'VOL_MA10': v * 0.7,
+                'DIF': 2.5,
+                'DEA': 1.8,
+                'MACD': 0.7
+            }
+            klines.append(kline)
             base_price = c
         return klines
 
     app = wx.App()
     test_klines = generate_test_klines()
-    for k in test_klines:
-        utils.global_state.gui_kline_append(k)
+    
+    # 直接設定增強版K線
+    utils.global_state.gui_kline_enhanced = test_klines
     utils.global_state.symbol = "MXF202602"
-    utils.global_state.g_position = 1  # 測試多單  
+    utils.global_state.g_position = 1
+    
     gui = TradingGUI(None, title="T5 測試 - 專業K線圖", auto_close_seconds=0)    
-    # 測試 OR 區間和停損線
     gui.set_or_range(20050, 19950)
     gui.set_stop_loss(19900)
     gui.add_trade_marker(50, 20000, 'buy')
