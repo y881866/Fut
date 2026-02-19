@@ -178,6 +178,7 @@ class GlobalState:                                      # 全局状态管理类�
         self._spfapi = None                              # API实例
         self._symbol = None
         self._global_params = None                       # 全局参数对象
+        self.logger = logger
         # 核心控制变量
         self._flg_close = False                          # 收盘标志（T1/T4/T2共享）
         self._flg_o_send = False                         # 旗標: 允許下單
@@ -188,19 +189,22 @@ class GlobalState:                                      # 全局状态管理类�
         # 新增：緊急標記 
         self._emergency_flag = False                     # 平倉確認失敗時啟動，停止所有交易
         # 通信队列
-        self._q_kline = queue.Queue(maxsize=500)         # T1→T4：分钟K线
-        self._q_t4_to_t2 = queue.Queue(maxsize=100)      # T4→T2：交易信号
+        self._q_kline = queue.Queue(maxsize=500)         # T1→T4:分钟K线
+        self._q_t4_to_t2 = queue.Queue(maxsize=1)        # T4→T2:交易信号
+        self._q_t3_to_t4 = queue.Queue()                 # T3→T4:回報信息
+        self.active_order = None                         # 目前正在處理的訂單 {order_id, signal, time} 
         # 持仓相关变量（第二批封装）
         self._g_position = 0                             # 全局持仓（0=空仓，1=多仓，-1=空仓；T2写，T4读）
         self._g_position_lock = threading.Lock()         # 持仓锁
         # 行情数据相关变量（第三批封装）
         self._g_prev_refence    = 0                      # 昨日結算價 
-        self._g_prev_close      = 0                      # 昨日收盤價 
+        self._g_today_open      = 0                      # 當日開盤價 
         self._g_latest_tick_dt0 = datetime.datetime.now()# 最新Tick时间（datetime.datetime 秒）
         self._g_latest_tick_price = 0                    # 最新Tick价格
         self._g_tick_lock = threading.Lock()             # 行情数据锁：保护上面2个变量的读写一致性
         self._g_latest_tick_pri_h = 0                    # 當日最低价格
         self._g_latest_tick_pri_l = 99999                # 當日最高价格
+        self._g_total_volume      = 0                    # 當日累計成交量 (每分鐘累計一次)              
         # 存储K线数据的DataFrame (未用)
         self._m_df = pd.DataFrame(columns=['ts', 'o', 'h', 'l', 'c', 'v'], dtype='int64')
         self._m_df[['o', 'h', 'l', 'c', 'v']] = self._m_df[['o', 'h', 'l', 'c', 'v']].astype('int32')
@@ -226,7 +230,8 @@ class GlobalState:                                      # 全局状态管理类�
         except queue.Full:
             # 队列满时，尝试移除最旧的一条消息
             try:
-                self.gui_field_queue.get_nowait()  # 丢弃最旧
+                miss=self.gui_field_queue.get_nowait()  # 丢弃最旧
+                self.logger.warning(f"gui_field_queue 爆滿 移除{miss}")
                 self.gui_field_queue.put_nowait({
                     'field_id': field_id,
                     'value': str(value) if value is not None else "--",
@@ -236,7 +241,16 @@ class GlobalState:                                      # 全局状态管理类�
                 return True
             except:
                 return False
-
+    def set_active_order(self, order_id, signal):                   # T2 下單後呼叫：記錄正在處理的訂單
+        self.active_order = {
+            'order_id': order_id,
+            'signal': signal,
+            'sent_time': time.time()
+        }
+    def clear_active_order(self):                                   # 訂單完成後清除
+        self.active_order = None
+    def get_active_order(self):                                     # 取得目前處理中的訂單
+        return self.active_order
     # 控制变量的属性访问器
     @property
     def emergency_flag(self):
@@ -296,7 +310,10 @@ class GlobalState:                                      # 全局状态管理类�
     @property
     def q_t4_to_t2(self):
         return self._q_t4_to_t2
-
+    @property
+    def q_t3_to_t4(self):
+        return self._q_t3_to_t4
+ 
     # 持仓相关的属性访问器（第二批封装）
     @property
     def g_position(self):
@@ -324,11 +341,11 @@ class GlobalState:                                      # 全局状态管理类�
         self._g_prev_refence = value
  
     @property
-    def g_prev_close(self):
-        return self._g_prev_close
-    @g_prev_close.setter
-    def g_prev_close(self, value):
-        self._g_prev_close = value
+    def g_today_open(self):
+        return self._g_today_open
+    @g_today_open.setter
+    def g_today_open(self, value):
+        self._g_today_open = value
 
     @property
     def g_latest_tick_dt0(self):
@@ -365,6 +382,13 @@ class GlobalState:                                      # 全局状态管理类�
     def g_latest_tick_pri_l(self, value):
         if not isinstance(value, (int, float)) or value < 0: raise ValueError(f"价格必须是非负数，当前值: {value}")
         self._g_latest_tick_pri_l = value
+
+    @property
+    def g_total_volume(self):
+        return self._g_total_volume
+    @g_total_volume.setter
+    def g_total_volume(self, value):
+        self._g_total_volume = value
 
     @property
     def g_tick_lock(self):

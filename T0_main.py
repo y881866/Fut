@@ -125,6 +125,7 @@ def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程
     business_thread = BusinessLogicThread(global_params, gui)
     business_thread.start()
     # 5. 進入 GUI 主循環
+    #gui.y_pri = utils.global_state.g_prev_refence     # 昨收參考價
     gui.Show()
     app.MainLoop()
     # 6. GUI 關閉後，優雅關閉系統

@@ -34,11 +34,25 @@ import Class_utils as utils
 def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成交回报 
     logger = logging.getLogger('T3_PROC')
     t0 = global_params.t0
+    op_type_map  = {"New":'新單', "Cancel":'刪單', "UpdatePrice":'改價', "UpdateQty":'改量' }  
     # 輔助函數 ---------------------------------------------------------#
     def get_position():                         # 取得持倉狀況
         return utils.global_state.g_position
     def put_position(pos: int):                 # 更新持倉狀況
         utils.global_state.g_position = pos
+    def notify_t4(report_type, status, data, order_no=None):    # 通知T4回報結果
+        report = {
+            'type': report_type,        # 'deal' 或 'order'
+            'status': status,            # 'filled', 'failed', 'cancelled'
+            'data': data,
+            'order_no': order_no,
+            'timestamp': time.time()
+        }
+        try:
+            utils.global_state.q_t3_to_t4.put(report, timeout=0.1)
+            logger.debug(f"📨 通知T4 | {status}")
+        except queue.Full:
+            logger.error("❌ q_t3_to_t4 已滿，回報通知遺失！")
     # 主循環 -----------------------------------------------------------#
     msg0=f"✅ T3啟動中({utils.get_tstr(global_params)}) (處理委託/成交回報) | 當前持倉:{get_position()} " 
     utils.output_msg_log(msg0, logger)
@@ -63,7 +77,8 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
                 utils.output_msg_log(trd, logger)
                 msg_trd = msg0 if msg_trd is None else f"{msg_trd}\n{msg0}"
                 utils.global_state.update_specific_field("T3_trd", msg_trd ) 
-                put_position(new_pos)               # 更新持倉          
+                put_position(new_pos)               # 更新持倉  
+                notify_t4('deal', 'filled', trd, trd.get('o_no'))        
                 msg0 = f"💓 T3運行中({utils.get_tstr(global_params)})... | 持倉更新: {current_pos} → {get_position()} " 
                 utils.output_msg_log(msg0, logger)
                 utils.global_state.update_specific_field("T3_mg1", msg0)               
@@ -77,15 +92,18 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
             try:
                 ord = spfapi.order_que.get(block=False) 
                 msg1 = '✅【委託成功】' if ord['op_code'] == '00' else f"❌【委託失敗】|{ord['op_msg']}"
-                reason = op_type_map.get(ord['op_type'],'未知')
-                op_type_map  = {"New":'新單', "Cancel":'刪單', "UpdatePrice":'改價', "UpdateQty":'改量' }                
+                reason = op_type_map.get(ord['op_type'],'未知')              
                 msg0 = f"{msg1}|{reason}| {ord['o_id']}/{ord['o_no']}"
                 utils.output_msg_log(ord, logger)
                 utils.global_state.update_specific_field("T3_mg2", msg0 )              
-                msg0 = f"✅【成交】{reason}|{ord['bs']} @:{ord['pri']} V:{ord['qty']}|{ord['o_id']}/{ord['o_no']}"
+                msg0 = f"✅【委託】{reason}|{ord['bs']} @:{ord['pri']} V:{ord['qty']}|{ord['o_id']}/{ord['o_no']}"
                 utils.output_msg_log(msg0,    logger)
                 msg_ord = msg0 if msg_ord is None else f"{msg_ord}\n{msg0}"
-                utils.global_state.update_specific_field("T3_ord", msg_ord)   
+                utils.global_state.update_specific_field("T3_ord", msg_ord) 
+                if ord['op_code'] == '00':  # 委託成功（但 IOC 還不確定成交與否，不通知）
+                    pass
+                else:                       # 委託失敗 → 通知T4未成交
+                    notify_t4('order', 'failed', ord, ord.get('o_no'))
             except queue.Empty:
                 pass
             except Exception as e:

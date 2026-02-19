@@ -66,6 +66,10 @@ strategy:
   # 交易限制
   max_trades_per_day: 1      # 單日最大交易次數
 
+  # ========== 交易設定 ==========       
+trading:
+  order_timeout: 10               # 下單等待超時時間（秒）
+
 # ========== 交易成本 ==========
 costs:
   commission: 16             # 手續費（單邊）NTD

@@ -59,9 +59,11 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         super(TradingGUI, self).__init__(parent, title=title, size=(window_width, window_height), style=style)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.logger = logging.getLogger('GUIproc')
+        self.logger.setLevel(logging.INFO) 
         self.setup_matplotlib_chinese()  # 安裝中文字型
         self.field_displays = {}
         self.last_kline_count = 0
+        self.y_pri = 0
         self.df = None
         self.figure = None
         self.canvas = None
@@ -117,38 +119,100 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
     def create_top_panel(self, parent):                             # 創建頂部欄
         top_panel = wx.Panel(parent)
         top_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        
+        # ===== 保留 StaticText（不變或只在 GUI 更新） =====       
+        # 日期欄位 (StaticText)
         current_date = datetime.datetime.now().strftime("%Y/%m/%d")
         self.date_label = wx.StaticText(top_panel, label=current_date)
         self.date_label.SetFont(wx.Font(14, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
         self.date_label.SetForegroundColour(wx.Colour(0, 100, 200))
         top_sizer.Add(self.date_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 15)
-        
+        # 分隔符號 (StaticText)
         sep = wx.StaticText(top_panel, label=" | ")
         sep.SetForegroundColour(wx.LIGHT_GREY)
         top_sizer.Add(sep, 0, wx.ALIGN_CENTER_VERTICAL)
-        
+        # 時間欄位 (StaticText) - GUI線程更新
         current_time = datetime.datetime.now().strftime("%H:%M:%S")
         self.time_label = wx.StaticText(top_panel, label=current_time)
         self.time_label.SetFont(wx.Font(14, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
         self.time_label.SetForegroundColour(wx.Colour(200, 0, 0))
         top_sizer.Add(self.time_label, 0, wx.ALIGN_CENTER_VERTICAL)
-        
+        # 分隔符號 (StaticText)
         sep2 = wx.StaticText(top_panel, label=" | ")
         sep2.SetForegroundColour(wx.LIGHT_GREY)
         top_sizer.Add(sep2, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 10)
-        
-        self.symbol_label = wx.StaticText(top_panel, label="MXF------")
-        self.symbol_label.SetFont(wx.Font(12, wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
-        self.symbol_label.SetForegroundColour(wx.Colour(0, 128, 0))
-        top_sizer.Add(self.symbol_label, 0, wx.ALIGN_CENTER_VERTICAL)
-        
+
+        # ===== 以下改為 TextCtrl（加入 field_displays） =====
+        # 商品代號 (TextCtrl)
+        self.symbol_ctrl = wx.TextCtrl(top_panel, value="MXF------",
+            style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(120, 24) )
+        self.symbol_ctrl.SetFont(wx.Font(12, wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.symbol_ctrl.SetForegroundColour(wx.Colour(0, 128, 0))
+        self.symbol_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.symbol_ctrl, 0, wx.ALIGN_CENTER_VERTICAL| wx.LEFT, 15)
+        self.field_displays["TOP_SYMBOL"] = self.symbol_ctrl
+        # 現價欄位 (TextCtrl)
+        self.price_ctrl = wx.TextCtrl(top_panel, value=f"現價:-",  
+            style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(120, 24))
+        self.price_ctrl.SetFont(wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.price_ctrl.SetForegroundColour(wx.Colour(255, 0, 0))
+        self.price_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.price_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 5)
+        self.field_displays["TOP_PRICE"] = self.price_ctrl
+        # 漲跌欄位 (TextCtrl)
+        self.change_ctrl = wx.TextCtrl(top_panel, value="漲跌:-",
+            style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(140, 24))
+        self.change_ctrl.SetFont(wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.change_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.change_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 5)
+        self.field_displays["TOP_CHANGE"] = self.change_ctrl
+        # 最高欄位 (TextCtrl)
+        self.high_ctrl = wx.TextCtrl(top_panel, value="高:-",
+            style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(100, 24))
+        self.high_ctrl.SetFont(wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.high_ctrl.SetForegroundColour(wx.Colour(225, 150, 0))
+        self.high_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.high_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 5)
+        self.field_displays["TOP_HIGH"] = self.high_ctrl
+        # 最低欄位 (TextCtrl)
+        self.low_ctrl = wx.TextCtrl(top_panel, value="低:-",
+            style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(100, 24))
+        self.low_ctrl.SetFont(wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.low_ctrl.SetForegroundColour(wx.Colour(0, 180, 0))
+        self.low_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.low_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 5)
+        self.field_displays["TOP_LOW"] = self.low_ctrl
+        # 開盤欄位 (TextCtrl)
+        self.open_ctrl = wx.TextCtrl(top_panel, value="開:-",
+                style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(100, 24) )
+        self.open_ctrl.SetFont(wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.open_ctrl.SetForegroundColour(wx.Colour(0, 0, 200))
+        self.open_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.open_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 5)
+        self.field_displays["TOP_OPEN"] = self.open_ctrl
+        # 昨收欄位 (TextCtrl)
+        self.ref_ctrl = wx.TextCtrl(top_panel, value="昨:-",
+            style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(100, 24) )
+        self.ref_ctrl.SetFont(wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.ref_ctrl.SetForegroundColour(wx.Colour(0, 0, 200))
+        self.ref_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.ref_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 5)
+        self.field_displays["TOP_REF"] = self.ref_ctrl
+        # 總量欄位 (TextCtrl)
+        self.volume_ctrl = wx.TextCtrl( top_panel, value="量:-",
+            style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(120, 24))
+        self.volume_ctrl.SetFont(wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.volume_ctrl.SetForegroundColour(wx.Colour(0, 0, 255))
+        self.volume_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.volume_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 5)
+        self.field_displays["TOP_VOLUME"] = self.volume_ctrl
+
         top_sizer.AddStretchSpacer(1)
         
+        # K線數量欄位 (StaticText) - GUI線程更新
         self.kline_count_label = wx.StaticText(top_panel, label="K線: 0/300")
         self.kline_count_label.SetFont(wx.Font(10, wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL))
         top_sizer.Add(self.kline_count_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 20)
-        
+        # 關閉按鈕 (Button)
         self.close_button = wx.Button(top_panel, label="關閉")
         self.close_button.SetFont(wx.Font(10, wx.DEFAULT, wx.NORMAL, wx.BOLD))
         self.close_button.SetBackgroundColour(wx.Colour(220, 80, 80))
@@ -156,7 +220,6 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         self.close_button.SetMinSize((80, 30))
         self.close_button.Bind(wx.EVT_BUTTON, self.on_close_button_click)
         top_sizer.Add(self.close_button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 15)
-        
         top_panel.SetSizer(top_sizer)
         return top_panel
     def create_left_panel(self, parent):                            # 創建左面板 - T0~T4 訊息區
@@ -315,20 +378,9 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             klines = None
             if hasattr(utils.global_state, 'gui_kline_enhanced'):
                 klines = utils.global_state.gui_kline_enhanced
-                if klines:
-                    self.logger.debug(f"使用增強版K線，共 {len(klines)} 筆")
-            # 2. 向後兼容：如果沒有增強版，用原來的
-            #if not klines:
-            #    klines = utils.global_state.gui_kline_get
-            #    if callable(klines):
-            #        klines = klines()
-            #    if klines:
-            #        self.logger.debug("使用原始K線")
+                if klines:   self.logger.debug(f"使用增強版K線，共 {len(klines)} 筆")
             current_count = len(klines) if klines else 0
             self.kline_count_label.SetLabel(f"K線: {current_count}/{self.FIXED_KLINE_COUNT}")
-            symbol = utils.global_state.symbol
-            if symbol:
-                self.symbol_label.SetLabel(str(symbol))
             # 更新持倉狀態
             self.current_position = utils.global_state.g_position
             # 只有當K線數量變化時才重繪
@@ -434,8 +486,10 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             self.logger.debug(f"_prepare_data: 限制為最近 {self.FIXED_KLINE_COUNT} 筆K線")
         # 6. 檢查技術指標是否存在（來自 T1）
         indicator_cols = ['MA5', 'MA10', 'MA20', 'VOL_MA5', 'VOL_MA10', 'DIF', 'DEA', 'MACD']
-        existing_indicators = [col for col in indicator_cols if col in df.columns]
-        self.logger.debug(f"_prepare_data: 成功處理 {len(df)} 筆K線，包含指標: {existing_indicators}")
+        missing_cols = [col for col in indicator_cols if col not in df.columns]
+        if missing_cols:
+            self.logger.warning(f"_prepare_data: 缺少必要欄位 {missing_cols}")
+            return None
         return df
     def _setup_axes(self):                                          # 建立並初始化三個子圖
         #   面板高度分配（從下到上）：
@@ -600,6 +654,9 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         #       ax_vol: 成交量子圖
         #       ax_macd: MACD子圖
         #       df: 包含所有資料的 DataFrame
+        #
+        # 繪製昨日收盤價參考線
+        if self.y_pri > 0: ax_kline.axhline(y=self.y_pri, color='#AAAAAA', linestyle='-', linewidth=1.0, alpha=0.8, label=f'昨收:{self.y_pri:.0f}')
         # 1. 繪製 OR 區間線
         if self.or_range:
             or_high, or_low = self.or_range

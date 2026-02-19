@@ -16,6 +16,8 @@ class T1MarketData:                                             # T1 行情資�
     # 類別常數
     MAX_KLINE_BUFFER = 500  # 保留最多500根K線供GUI使用
     TICK_BATCH_SIZE = 100   # GUI更新批次大小
+    COLOR_UP   = '#FF3333'      # 上漲紅色
+    COLOR_DOWN = '#00DD00'      # 下跌綠色
     def __init__(self, spfapi, global_params):                  # 初始化 T1 處理器
         # Args:    spfapi: 永豐金API實例;   global_params: 全域參數物件，包含 t0, t1, simu 等設定
         self.spfapi = spfapi
@@ -43,7 +45,8 @@ class T1MarketData:                                             # T1 行情資�
         self.hist_gen = None          # 歷史回補 generator
         self.tick_gen = None          # 模擬盤 generator
         # ========== 初始化參考價 ==========
-        self._init_reference_price()
+        self.prix=self._init_reference_price()
+        utils.global_state.g_prev_refence = self.prix 
         # ========== 啟動訊息 ==========
         msg0 = f"✅ T1啟動中({utils.get_tstr(global_params)})..."
         utils.output_msg_log(msg0, self.logger)
@@ -51,9 +54,10 @@ class T1MarketData:                                             # T1 行情資�
     def _init_reference_price(self):                            # 初始化參考價（昨日收盤價）
         if self.params.simu:
             d_str = self.params.simu_date.strftime('%Y-%m-%d')
-            utils.global_state.g_prev_refence = self.spfapi.get_y_close(d_str)
+            prix = self.spfapi.get_y_close(d_str)
         else:
-            utils.global_state.g_prev_refence = self.spfapi.get_prev_refence()
+            prix = self.spfapi.get_prev_refence()
+        return prix     
     # ========== 資料來源處理 ==========   
     def _setup_data_source(self):                               # 設定資料來源（歷史回補、模擬、即時）
         now = datetime.datetime.now()        
@@ -79,14 +83,17 @@ class T1MarketData:                                             # T1 行情資�
         if df.empty:
             raise utils.DataError(f"模擬數據為空: {d_str}")    
         time_price_pairs = [(0, 'Open'), (15, 'High'), (30, 'Low'), (45, 'Close')]
+        generated = 0
         for kline in df.to_dict('records'):
             if not all(k in kline for k in ['dt0', 'Volume', 'Open', 'High', 'Low', 'Close']):
                 raise utils.DataError(f"K線資料缺少必要欄位: {kline}")
             qty0 = int(kline['Volume'] // 4)
             for seconds, price_key in time_price_pairs:
+                generated += 1
                 dt0 = kline['dt0'] + datetime.timedelta(seconds=seconds)
                 pri0 = kline[price_key]
                 yield [dt0, pri0, qty0]
+        self.logger.info(f"🔄 產生 {generated} 個模擬 tick")  # 應該 1200
     def _generate_historical_ticks(self, s_time, e_time):       # 產生歷史 tick 的 generator（實盤回補用）
         # Args:     s_time: 開始時間 (datetime); e_time: 結束時間 (datetime)
         # Yields:   [dt0, pri0, qty0] 格式的 tick 資料
@@ -229,6 +236,7 @@ class T1MarketData:                                             # T1 行情資�
                     self.logger, logging.WARNING
                 )
         self.last_kline = kline.copy()
+        utils.global_state.g_total_volume = self.qty_total
         return kline['Close']
     def _process_minute_transition(self, dt0, last_close_price):# 處理分鐘切換：可能需要生成多根K線（處理跳空情況）
         # Args:     dt0: 當前tick的時間
@@ -246,25 +254,37 @@ class T1MarketData:                                             # T1 行情資�
         return new_close
     # ========== GUI 更新 ==========
     def _update_gui_fields(self, dt0, pri0, qty0):              # 更新 GUI 顯示欄位
-        # GUI更新（每秒最多更新一次）
-        if dt0 - self.last_gui_update >= datetime.timedelta(seconds=1):
-            # 只在數值有變化時才更新
-            if pri0 != self.last_pri or self.qty_minute != self.last_qty_minute:
-                utils.global_state.update_specific_field(
-                    "T1_pri", 
-                    f"現價:{pri0:>6}  量:{self.qty_minute:>4}"
-                )
+        # GUI更新（每2秒最多更新一次）
+        if self.params.simu:
+            update_interval = datetime.timedelta(seconds=0.5)
+        else:
+            update_interval = datetime.timedelta(seconds=1)
+        now = datetime.datetime.now()
+
+        if now - self.last_gui_update >= update_interval:
+            self.last_gui_update  = now
+            if pri0 != self.last_pri:       # 只在數值有變化時才更新
+                utils.global_state.update_specific_field("TOP_PRICE", f'現價:{pri0}')           # 現價
+                pri_dif    = pri0 - self.prix
+                change_pct = (pri_dif / self.prix * 100) if self.prix > 0 else 0
+                color = "red" if pri_dif >= 0 else "green"
+                arrow = '▲' if pri_dif >= 0 else '▼'
+                strx = f"{arrow}{abs(pri_dif):.0f}({change_pct:+.2f}%)"
+                utils.global_state.update_specific_field("TOP_PRICE", f'現價:{pri0}')           # 現價
+                utils.global_state.update_specific_field("TOP_CHANGE", strx, {"color": color})  # 漲跌
+                utils.global_state.update_specific_field("TOP_VOLUME",f'量:{self.qty_total}')   # 總量
                 self.last_pri = pri0
-                self.last_qty_minute = self.qty_minute
+            # 只在數值有變化時才更新
+            #if pri0 != self.last_pri or self.qty_minute != self.last_qty_minute:
+            #    utils.global_state.update_specific_field("T1_pri", f"現價:{pri0:>6}  量:{self.qty_minute:>4}")
+            #    self.last_pri = pri0
+            #    self.last_qty_minute = self.qty_minute
             # 每 5 秒更新一次 tick 統計
-            if (self.tick_count - self.last_tick_count >= self.TICK_BATCH_SIZE or 
-                (dt0 - self.last_stat_update).seconds >= 5):
-                utils.global_state.update_specific_field(
-                    "T1_tik", 
-                    f"tks:{self.tick_count:>6}  que:{utils.global_state.q_kline.qsize():>3}"
-                )
-                self.last_tick_count = self.tick_count
-                self.last_stat_update = dt0
+            #if (self.tick_count - self.last_tick_count >= self.TICK_BATCH_SIZE or 
+            #    (dt0 - self.last_stat_update).seconds >= 5):
+            #    utils.global_state.update_specific_field("T1_tik", f"tks:{self.tick_count:>6}  que:{utils.global_state.q_kline.qsize():>3}" )
+            #    self.last_tick_count = self.tick_count
+            #    self.last_stat_update = dt0
     # ========== 錯誤處理 ==========
     def _handle_tick_error(self, tick0, error_msg):             # 處理 tick 錯誤
         utils.output_msg_log(f"⚠️ {error_msg}: {tick0}", self.logger, logging.WARNING)
@@ -305,10 +325,7 @@ class T1MarketData:                                             # T1 行情資�
                 # 即時行情隊列空，檢查是否需要補全K線
                 now = utils.global_state.g_latest_tick_dt0
                 if now >= self.current_minute_end and self.last_close_price is not None:
-                    self.last_close_price = self._process_minute_transition(
-                        now, 
-                        self.last_close_price
-                    )
+                    self.last_close_price = self._process_minute_transition(now, self.last_close_price )
                 continue
             except utils.DataError as e:
                 self._handle_tick_error(tick0, str(e))
@@ -347,25 +364,29 @@ class T1MarketData:                                             # T1 行情資�
     def _process_tick(self, tick0, last_processed_time):        # 處理單一 tick
         dt0, pri0, qty0 = tick0
         # 時間重複檢查
-        if dt0 <= last_processed_time:    return
+        if dt0 < last_processed_time:    return
         last_processed_time = dt0
         # 更新統計
         self.tick_count += 1
         self.qty_minute += qty0
         self.qty_total += qty0
         # 更新全局最新tick
+        if  self.tick_count == 1 :
+            utils.global_state.update_specific_field("TOP_SYMBOL",utils.global_state.symbol) # 商品代號-小台指近月
+            utils.global_state.g_today_open   = pri0                    
+            utils.global_state.update_specific_field("TOP_OPEN",f'開:{pri0}')          # 當日開盤價
+            utils.global_state.update_specific_field("TOP_REF", f'昨:{self.prix}')     # 昨收參考價
         utils.global_state.g_latest_tick_dt0 = dt0
         utils.global_state.g_latest_tick_price = pri0
         if pri0 > utils.global_state.g_latest_tick_pri_h:
             utils.global_state.g_latest_tick_pri_h = pri0
+            utils.global_state.update_specific_field("TOP_HIGH", f'高:{pri0}')          # 當日最高價
         if pri0 < utils.global_state.g_latest_tick_pri_l:
             utils.global_state.g_latest_tick_pri_l = pri0
+            utils.global_state.update_specific_field("TOP_LOW",  f'低:{pri0}')          # 當日最低價
         # 檢查是否跨分鐘
         if dt0 >= self.current_minute_end:
-            self.last_close_price = self._process_minute_transition(
-                dt0, 
-                self.last_close_price
-            )
+            self.last_close_price = self._process_minute_transition(dt0, self.last_close_price )
             self.qty_minute = qty0  # 重置分鐘成交量
             utils.global_state.update_specific_field("T1_mg1",  f"💓 T1運行中({utils.get_tstr(self.params)})..." )
         # 將tick加入當前分鐘緩衝區
@@ -377,7 +398,7 @@ class T1MarketData:                                             # T1 行情資�
             self._flush_kline(self.current_minute_end, self.tick_buffer, self.last_close_price )
         msg0 = (f"📌 T1線程結束({utils.get_tstr(self.params)}) "
                 f"|總tick:{self.tick_count}|總成交量:{self.qty_total}|"
-                f"q_kline:{utils.global_state.q_kline.qsize()}條")
+                f"q_kline:{len(self.enhanced_klines_buffer)}條")
         utils.global_state.update_specific_field("T1_mg1", msg0, {"color": "gray"})
         utils.output_msg_log(msg0, self.logger)
 # ========== 保留的進入點函數（向後兼容） ==========

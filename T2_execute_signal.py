@@ -1,9 +1,8 @@
 # 名稱:         T2_execute_signal.py
 # 功能:         T2 交易執行模組（精簡版）
 # 職責:         收信號 → 執行下單（不負責持倉管理）
-# 版本:         _01 2026/02/05 重寫精簡
-# 版本:         _02 2026/02/07 模擬盤產生模擬成交回報，統一由T3更新持倉
-# 版本:         _03:2026/02/11 誤刪後 重建
+# 版本:         _04 2026/02/19 優化 新增 active_order 記錄正在處理的訂單
+
 # -------------------------------------------------------------------------#
 # 信號格式： {
 #           "action": "open_long" / "open_short" / "close",
@@ -18,7 +17,7 @@ import queue
 import datetime
 import Class_utils as utils
 
-def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單（精簡版）    
+def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單（不處理回報，不回傳結果） 
     logger = logging.getLogger('T2_PROC')
     t0 = global_params.t0
     t2_params = global_params.t2
@@ -59,7 +58,7 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
 
         spfapi.trade_que.put(fake_trade)
         utils.output_msg_log(f"[模擬] 產生模擬成交回報 | {bs} @ {price}", logger)
-    def execute_order(action, price):               # 執行下單
+    def execute_order(action, price, signal):       # 執行下單
         # action: open_long / open_short / close
         # price: 執行價格
         # 回傳: True=下單成功, False=下單失敗
@@ -78,6 +77,7 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
         if global_params.simu:
             # 模擬盤：產生模擬成交回報，由 T3 統一更新持倉
             generate_simulated_trade(bs, price)
+            utils.global_state.set_active_order(f"SIM_{int(time.time()*1000)}", signal)
             utils.output_msg_log(f"[模擬] {action} @ {price:.0f} | 等待T3更新持倉", logger)
             return True
         else:
@@ -85,6 +85,7 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
             order_id = spfapi.proc_send_order(bs=bs, pri=int(price), qty=TRADE_HAND)
             if order_id:
                 utils.output_msg_log(f"[實盤] {action} @ {price:.0f} | 委託單:{order_id}", logger)
+                utils.global_state.set_active_order(order_id, signal)       # 建立紀錄(目前處理訂單) 提供給 T3 參考
                 return True
             else:
                 utils.output_msg_log(f"[實盤] 下單失敗 | {action} @ {price:.0f}", logger, logging.ERROR)
@@ -120,7 +121,7 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
         msg0 = f"⚠️ 下單中...|{mmm} "
         utils.output_msg_log(msg0, logger)
         utils.global_state.update_specific_field(field, msg0)
-        success = execute_order(action, price)              # 下單
+        success = execute_order(action, price, signal)              # 下單
         if not success :
             msg0 = f"❌ 下單失敗:{mmm}"
             utils.output_msg_log(msg0, logger,logging.ERROR)
@@ -179,4 +180,4 @@ def T2_execute_signal(spfapi, global_params):   # T2: 收信號 → 執行下單
     # 結束
     msg0 = f"🛑 T2線程結束{utils.get_tstr(global_params)}"
     utils.output_msg_log(msg0, logger)
-    utils.global_state.update_specific_field("T2_mg1", msg0)
+    utils.global_state.update_specific_field("T2_mg1", msg0, {"color": "gray"})

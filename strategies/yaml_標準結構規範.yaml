@@ -1,0 +1,157 @@
+config_orb.yaml
+├── meta                          # 元資料（新增）
+│   ├── version: '1.0'            # 設定檔版本
+│   ├── strategy_version: '_03'   # 策略程式碼版本
+│   ├── author: ''                # 作者
+│   └── last_modified: '2026-02-19' # 最後修改日
+│
+├── data                          # 數據來源設定（不變）
+│   ├── db_path
+│   ├── table_name
+│   ├── start_date
+│   └── end_date
+│
+├── strategy_loader               # 策略載入設定（不變）
+│   ├── module
+│   └── class
+│
+├── strategy                      # 策略參數（核心）
+│   ├── version: '1.0'            # 策略版本（新增）
+│   │
+│   ├── general                   # 通用設定
+│   │   ├── max_trades_per_day
+│   │   └── description: '單日最大交易次數'
+│   │
+│   ├── opening_range             # OR區間設定
+│   │   ├── start
+│   │   ├── end
+│   │   ├── period: 30            # 需要幾根K線（原寫死）
+│   │   ├── min_range
+│   │   ├── max_range
+│   │   └── description: '開盤區間參數'
+│   │
+│   ├── trading_hours             # 交易時段
+│   │   ├── start
+│   │   ├── end
+│   │   ├── force_exit
+│   │   └── description: '允許交易的時間區間'
+│   │
+│   ├── stop_loss                 # 停損設定
+│   │   ├── fixed: 45
+│   │   ├── ma_activation_bars: 15
+│   │   ├── description: '固定停損參數'
+│   │   └── adaptive              # 自適應停損
+│   │       ├── description: '移動停損階段設定'
+│   │       ├── stage1
+│   │       │   ├── threshold: -20
+│   │       │   ├── ma_period: 10
+│   │       │   ├── offset: -10
+│   │       │   └── description: '初期虧損階段'
+│   │       ├── stage2
+│   │       │   ├── threshold: 22
+│   │       │   ├── ma_period: 15
+│   │       │   ├── offset: -15
+│   │       │   └── description: '小賺階段'
+│   │       ├── stage3
+│   │       │   ├── threshold: 35
+│   │       │   ├── ma_period: 20
+│   │       │   ├── offset: -20
+│   │       │   └── description: '中賺階段'
+│   │       └── stage4
+│   │           ├── ma_period: 20
+│   │           ├── offset: -55
+│   │           └── description: '大賺階段（無門檻）'
+│   │
+│   ├── filters                   # 入場篩選
+│   │   ├── description: '進場前的過濾條件'
+│   │   │
+│   │   ├── volume                # 成交量篩選
+│   │   │   ├── enabled: false
+│   │   │   ├── ma_period: 60
+│   │   │   ├── breakout_ratio: 1.10
+│   │   │   ├── or_avg_min: 300
+│   │   │   └── description: '成交量突破濾網'
+│   │   │
+│   │   ├── volatility            # 波動率篩選
+│   │   │   ├── enabled: true
+│   │   │   ├── atr_period: 14
+│   │   │   ├── atr_min: 4
+│   │   │   ├── atr_max: 16
+│   │   │   ├── or_range_atr_min: 1.0
+│   │   │   ├── or_range_atr_max: 15.0
+│   │   │   └── description: '波動率濾網'
+│   │   │
+│   │   └── trading_days          # 交易日過濾（新增）
+│   │       ├── enabled: false
+│   │       ├── exclude_monday: false
+│   │       ├── exclude_friday: false
+│   │       ├── exclude_dates: []  # 特定日期
+│   │       └── description: '避開特定交易日'
+│   │
+│   ├── position_sizing           # 部位管理（新增，預留未來）
+│   │   ├── enabled: false
+│   │   ├── base_size: 1
+│   │   ├── max_size: 1
+│   │   ├── add_on_profit: false
+│   │   └── description: '加減碼規則（預留）'
+│   │
+│   └── risk_control              # 風險控制（新增）
+│       ├── max_daily_loss: 50000
+│       ├── max_drawdown: 0.1
+│       ├── risk_per_trade: 0.02
+│       └── description: '風險控管參數'
+│
+├── trading                       # 交易執行設定
+│   ├── order_timeout: 10
+│   ├── retry_count: 3            # 重試次數（新增）
+│   ├── emergency_stop: true      # 異常是否停止（新增）
+│   └── description: '下單相關設定'
+│
+├── costs                         # 交易成本
+│   ├── commission: 16
+│   ├── tax_rate: 0.00002
+│   ├── slippage: 1
+│   └── description: '手續費、稅、滑價'
+│
+├── contract                      # 合約規格
+│   ├── name: 'MXF'
+│   ├── multiplier: 50
+│   ├── margin: 44500
+│   ├── tick_size: 1
+│   └── description: '商品合約規格'
+│
+├── backtest                      # 回測設定
+│   ├── initial_cash: 1000000
+│   └── description: '回測初始條件'
+│
+├── output                        # 輸出設定
+│   ├── base_dir: './output'
+│   ├── log_to_file: true
+│   ├── log_to_console: false
+│   ├── log_level: 'INFO'
+│   ├── log_dir: 'logs'
+│   ├── log_name_format: 'backtest_{date}.log'
+│   ├── report_dir: 'reports'
+│   ├── report_name_format: 'report_{date}.txt'
+│   ├── trades_dir: 'trades'
+│   ├── trades_csv: 'trades_{date}.csv'
+│   ├── charts_dir: 'charts'
+│   ├── save_chart: false
+│   └── description: '日誌、報告、圖表輸出設定'
+│
+└── optimization                  # 參數優化設定
+    ├── enable: false
+    ├── primary_metric: 'sharpe_ratio'
+    ├── sharpe_threshold: 2.5
+    ├── secondary_metric: 'total_pnl'
+    ├── parameters
+    │   ├── fixed_stop: [45, 50, 55, 60, 65]
+    │   ├── or_min_range: [30, 35, 40, 45, 50]
+    │   ├── or_max_range: [100, 110, 120, 130, 140]
+    │   └── trade_start: ['09:30', '09:45', '10:00']
+    ├── walk_forward
+    │   ├── enable: true
+    │   ├── train_period: 120
+    │   ├── test_period: 40
+    │   └── anchor: false
+    └── description: '參數優化相關設定'
