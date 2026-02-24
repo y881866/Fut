@@ -241,11 +241,20 @@ class T4Engine:                 # T4 策略執行引擎
         while not utils.global_state.flg_close:
             # 檢查緊急標記
             if utils.global_state.emergency_flag:
-                self.logger.warning("🚨 緊急標記啟動，T4停止")
+                msg0 = "🚨 緊急標記啟動，T4停止"
+                #self.logger.warning(msg0)
                 break
             # 檢查結束時間
             if utils.get_current_time(self.global_params) > self.context.t0.tm_t4_end:
-                self.logger.info(f"⏰ T4結束時間到")
+                msg0 = f"⏰ T4結束時間到"
+                #self.logger.info(msg0)
+                break
+            # 檢查OR無效
+            if not self.strategy.is_trading_enabled():
+                msg0 = "🛑 OR無效，停止交易"
+                #self.logger.info(msg0)
+                #utils.global_state.update_specific_field("T4_mg1", msg0)
+                utils.global_state.trading_allowed = False      # 設定全域交易旗標為 False
                 break
             # 心跳
             if time.time() - self.last_heartbeat >= Const.HEARTBEAT_INTERVAL:
@@ -279,13 +288,14 @@ class T4Engine:                 # T4 策略執行引擎
             except queue.Empty:
                 continue
             except Exception as e:
-                self.logger.error(f"❌ T4異常: {e}")
+                msg0 = f"❌ T4異常: {e}"
+                self.logger.error(msg0)
                 time.sleep(3)
         # 結束處理
         self._show_summary()
-        final_msg = f"🛑 T4線程結束({utils.get_tstr(self.global_params)})"
-        utils.output_msg_log(final_msg, self.logger, logging.INFO)
-        utils.global_state.update_specific_field("T4_mg1", final_msg, {"color": "gray"})
+        msg1 = f"🛑 T4線程結束({utils.get_tstr(self.global_params)} | {msg0})"
+        utils.output_msg_log(msg1, self.logger, logging.INFO)
+        utils.global_state.update_specific_field("T4_mg1", msg1, {"color": "gray"})
 
 
 # ---------------------------------------------------------------------

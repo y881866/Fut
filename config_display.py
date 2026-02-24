@@ -14,13 +14,14 @@
 DISPLAY_CONFIG = { 
     # ===== 頂部欄位 =====
     "TOP_SYMBOL": {"panel":"top", "section":"頂部欄","row":0, "col":0, "label":"商品", "width":120}, 
-    "TOP_PRICE": {"panel":"top", "section":"頂部欄", "row":0, "col":1, "label":"現價", "width":120},
+    "TOP_PRICE":  {"panel":"top", "section":"頂部欄","row":0, "col":1, "label":"現價", "width":120},
     "TOP_CHANGE": {"panel":"top", "section":"頂部欄","row":0, "col":2, "label":"漲跌", "width":140},
-    "TOP_HIGH": {"panel":"top", "section":"頂部欄",  "row":0, "col":3, "label":"最高", "width":100},
-    "TOP_LOW": {"panel":"top", "section":"頂部欄",   "row":0, "col":4, "label":"最低", "width":100},
-    "TOP_OPEN": {"panel":"top", "section":"頂部欄",  "row":0, "col":5, "label":"開盤", "width":100},
-    "TOP_REF": {"panel":"top", "section":"頂部欄",   "row":0, "col":7, "label":"昨收", "width":100},
+    "TOP_HIGH":   {"panel":"top", "section":"頂部欄","row":0, "col":3, "label":"最高", "width":100},
+    "TOP_LOW":    {"panel":"top", "section":"頂部欄","row":0, "col":4, "label":"最低", "width":100},
+    "TOP_OPEN":   {"panel":"top", "section":"頂部欄","row":0, "col":5, "label":"開盤", "width":100},
+    "TOP_REF":    {"panel":"top", "section":"頂部欄", "row":0,"col":6, "label":"昨收", "width":100},
     "TOP_VOLUME": {"panel":"top", "section":"頂部欄","row":0, "col":7, "label":"總量", "width":120},
+    "TOP_POS":    {"panel":"top", "section":"頂部欄","row":0, "col":8, "label":"總量", "width":120},
     # ========== T0:系統狀態 ==========
     "T0_mg1": {"panel":"left", "section":"系統區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
     "T0_mg2": {"panel":"left", "section":"系統區", "row":2, "col":0, "label":"連線", "color":"green", "width":380},

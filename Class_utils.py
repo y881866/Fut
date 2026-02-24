@@ -29,6 +29,7 @@ class StrategyConstants:                                # 共用常數 （策略
 class StrategyContext:                                  # 策略的執行環境
     def __init__(self, logger, global_params):
         self.logger = logger
+        self.global_params = global_params
         self.t0 = global_params.t0
         # 未來可擴充：AI接口、回測工具等
 class BaseStrategy(ABC):                                # 所有策略必須繼承的基底類別
@@ -43,6 +44,7 @@ class BaseStrategy(ABC):                                # 所有策略必須繼�
         self.stop_type = None
         self.max_profit = None
         self.history_klines = []                # 策略自己維護
+        self.trading_enabled = True             # 預設可交易
         # 統計 (由T4主程式更新，策略可讀)
         self.trade_count_today = 0
         self.daily_pnl_points = 0
@@ -60,6 +62,10 @@ class BaseStrategy(ABC):                                # 所有策略必須繼�
     @abstractmethod
     def set_params(self, params_dict):      pass        # 設定參數    
     # ===== 共用工具方法 =====
+    def update_or_status(self, message):        # 更新 OR 狀態到 GUI（供子類別呼叫）
+        global_state.update_specific_field("T4_mg2", message)
+    def update_signal_message(self, field, message, color="blue"):  # 更新信號訊息到 GUI（預留）
+        global_state.update_specific_field(field, message, {"color": color})
     def wait_for_position_confirm(self, expected_pos, timeout_sec, action_desc):    # 等待持倉確認 (polling) - 供 T4 呼叫
         start = time.time()
         self.logger.info(f"等待{action_desc}確認 | 預期:{expected_pos} | 超時:{timeout_sec}秒")
@@ -83,6 +89,13 @@ class BaseStrategy(ABC):                                # 所有策略必須繼�
         self.max_profit = None
         self.history_klines = []
         # 統計由 T4 重置
+    def is_trading_enabled(self):               # 查詢策略是否允許交易
+        return self.trading_enabled
+    def disable_trading(self, reason=""):       # 停用交易（可選，供子類別呼叫）
+        self.trading_enabled = False
+        if reason:
+            self.logger.warning(f"🚫 交易已停用: {reason}")
+
 # --------------------------------------------------------------------------#
 class GlobalParams:                                     # 全局统一参数类（T1-T4所有参数集中管理）
     # 全局参数主类：嵌套各阶段子参数类，统一管理+阶段隔离
@@ -102,7 +115,7 @@ class GlobalParams:                                     # 全局统一参数类�
                 self.today = datetime.date.today()
             else:
                 self.today = dt
-            self.tm_0840 = datetime.datetime.combine(self.today, datetime.time(8, 40, 0))
+            self.tm_0835 = datetime.datetime.combine(self.today, datetime.time(8, 35, 0))
             self.tm_0845 = datetime.datetime.combine(self.today, datetime.time(8, 45, 0))
             self.tm_1345 = datetime.datetime.combine(self.today, datetime.time(13, 45, 0))
             self.tm_end  = self.tm_1345 + datetime.timedelta(seconds=30) 
@@ -209,10 +222,13 @@ class GlobalState:                                      # 全局状态管理类�
         self._m_df = pd.DataFrame(columns=['ts', 'o', 'h', 'l', 'c', 'v'], dtype='int64')
         self._m_df[['o', 'h', 'l', 'c', 'v']] = self._m_df[['o', 'h', 'l', 'c', 'v']].astype('int32')
         # GUI字段更新队列
-        self.gui_field_queue = queue.Queue(maxsize=500)
+        self.gui_field_queue = queue.Queue(maxsize=1000)
         # GUI K線歷史存儲 
         self._gui_kline = []                            # 存儲所有日盤K線（300根）
         self._gui_kline_lock = threading.RLock()        # K線數據鎖（使用RLock更安全）
+        # 交易控制
+        self._trading_allowed = True                    # 全域是否允許交易
+        self._trading_lock = threading.Lock()
     # -------------------------------------------------------------------------------------------------    
     def update_specific_field(self, field_id, value, style=None):   # 更新特定字段的值到GUI
         # 参数：
@@ -449,6 +465,16 @@ class GlobalState:                                      # 全局状态管理类�
     def gui_kline_append(self, kline):  # 添加一根K線到歷史（線程安全）
         with self._gui_kline_lock:      
             self._gui_kline.append(kline)
+    # 交易控制
+    @property
+    def trading_allowed(self):
+        with self._trading_lock:
+            return self._trading_allowed
+    @trading_allowed.setter
+    def trading_allowed(self, value):
+        with self._trading_lock:
+            self._trading_allowed = bool(value)
+
 global_state = GlobalState()                            # 全局状态实例（单例模式）
 # --------------------------------------------------------------------------#
 # 交易系統錯誤類別

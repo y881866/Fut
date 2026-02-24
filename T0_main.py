@@ -48,7 +48,7 @@ def _init_global_params(simu, d_str,logger):    # 初始化全局參數（主程
     global_params.init_t0()
     global_params.validate()
     utils.global_state.global_params = global_params
-    utils.global_state.g_latest_tick_dt0 = global_params.t0.tm_0840 
+    utils.global_state.g_latest_tick_dt0 = global_params.t0.tm_0835 
     return global_params
 def _create_gui(t0, logger):                    # 建立 GUI（主程式專責）
     auto_close_seconds = 300
@@ -57,7 +57,7 @@ def _create_gui(t0, logger):                    # 建立 GUI（主程式專責�
         auto_close_seconds = (t0.tm_end - now).total_seconds()
         utils.output_msg_log(f"⏰ GUI 將在 {t0.tm_end.strftime('%H:%M:%S')} 自動關閉", logger)
     gui = T5_trading_gui.TradingGUI(None, title="小台指交易系統監控中心", auto_close_seconds=int(auto_close_seconds))
-    msg0 = f'✅ T0 主線程啟動...|API 預計連線時刻：{t0.tm_0840}'
+    msg0 = f'✅ T0 主線程啟動...|API 預計連線時刻：{t0.tm_0835}'
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T0_mg1", msg0)
     return gui
@@ -96,9 +96,13 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
             self.cleanup()
     def _wait_for_market_open(self, t0):        # 等待開盤時間（僅實盤）
         if not self.global_params.simu:
-            utils.global_state.update_specific_field( "T0_mg1", f"⏰ 等待開盤 {t0.tm_0840.strftime('%H:%M:%S')}..."   )   
+            utils.global_state.update_specific_field( "T0_mg1", f"⏰ 等待開盤 {t0.tm_0845.strftime('%H:%M:%S')}..."   )   
             # 等待但不操作 GUI
-            while datetime.datetime.now() < t0.tm_0840 and not utils.global_state.flg_close:
+            while datetime.datetime.now() < t0.tm_0835 and not utils.global_state.flg_close:
+                now = datetime.datetime.now()
+                utils.global_state.g_latest_tick_dt0 = now
+                remaining = (t0.tm_0845 - now).seconds
+                utils.global_state.update_specific_field("T0_mg2", f"⏰ 距離開盤 {remaining:5d}秒" )
                 time.sleep(1)
     def _handle_error(self, message):           # 統一錯誤處理
         utils.output_msg_log(message, self.logger, logging.ERROR)
@@ -134,7 +138,7 @@ def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程
     # 6. GUI 關閉後，優雅關閉系統
     logger.info("📌 GUI 已關閉，等待線程結束...")
     utils.global_state.flg_close = True
-    business_thread.join(timeout=5)
+    business_thread.join(timeout=90)
     if business_thread.is_alive():
         logger.warning("⚠️ 業務線程未正常結束")
         # 可以選擇強制結束或其他處理    

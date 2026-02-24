@@ -144,19 +144,22 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
     last_heartbeat = time.time()                    # 心跳日志计数器（每5分钟记录一次）
     while not utils.global_state.flg_close:
         if utils.get_current_time(global_params) > t0.tm_t2_end:
-            utils.output_msg_log(f"⏰ T2 結束時間已到 ({t0.tm_t2_end.strftime('%H:%M')})，自動結束", logger)
+            msg0 = "⏰ 時間已到, 自動結束"
             break
+        if not utils.global_state.trading_allowed:
+            msg0 = "🛑 OR無效, 停止交易"
+            break
+        # 心跳
+        if time.time() - last_heartbeat >= Const.HEARTBEAT_INTERVAL:
+            msg0 = f"💓 T2運行中({utils.get_tstr(global_params)})等待T4交易信號..."
+            logger.info(msg0)
+            utils.global_state.update_specific_field("T2_mg1", msg0)
+            last_heartbeat = time.time()
         try:
             try:
                 signal = utils.global_state.q_t4_to_t2.get(block=True, timeout=1)   # 等待信號（阻塞 1 秒）
                 utils.global_state.q_t4_to_t2.task_done()
             except queue.Empty:
-                # 心跳
-                if time.time() - last_heartbeat >= Const.HEARTBEAT_INTERVAL:
-                    msg0 = f"💓 T2運行中({utils.get_tstr(global_params)})等待T4交易信號..."
-                    logger.info(msg0)
-                    utils.global_state.update_specific_field("T2_mg1", msg0)
-                    last_heartbeat = time.time()
                 time.sleep(0.5)
                 continue
             action = signal.get("action")
@@ -169,17 +172,19 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
             # 處理信號
             process_signal(signal,mmm)  
         except utils.SignalError as e:                  # 信號格式錯誤
-            utils.output_msg_log(f"⚠️ 信號錯誤: {e}", logger, logging.WARNING)
-            utils.global_state.update_specific_field("T2_mg1", f"信號錯誤", {"color": "orange"})
+            msg0 = f"⚠️ 信號錯誤: {e}"
+            utils.output_msg_log(msg0, logger, logging.WARNING)
+            utils.global_state.update_specific_field("T2_mg1", msg0, {"color": "orange"})
         except utils.OrderExecutionError as e:          # 下單執行錯誤
-            utils.output_msg_log(f"❌ 下單錯誤: {e}", logger, logging.ERROR)
-            utils.global_state.update_specific_field("T2_mg1", f"下單失敗", {"color": "red"})
+            msg0 = f"❌ 下單錯誤: {e}"
+            utils.output_msg_log(msg0, logger, logging.ERROR)
+            utils.global_state.update_specific_field("T2_mg1", msg0, {"color": "red"})
         except Exception as e:
             msg0 = f"❌ T2 異常: {e}"
             utils.output_msg_log(msg0, logger, logging.ERROR)
             utils.global_state.update_specific_field("T2_mg1", msg0)
             time.sleep(3)
     # 結束
-    msg0 = f"🛑 T2線程結束{utils.get_tstr(global_params)}"
-    utils.output_msg_log(msg0, logger)
-    utils.global_state.update_specific_field("T2_mg1", msg0, {"color": "gray"})
+    msg1 = f"🛑 T2線程結束({utils.get_tstr(global_params)}) | {msg0}"
+    utils.output_msg_log(msg1, logger)
+    utils.global_state.update_specific_field("T2_mg1", msg1, {"color": "gray"})

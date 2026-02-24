@@ -25,7 +25,7 @@ class T1MarketData:                                             # T1 行情資�
         self.params = global_params
         self.logger = logging.getLogger('T1_PROC')
         self.t0 = global_params.t0
-        # ========== 統計變數 ==========
+        # 統計變數 
         self.tick_count = 0          # tick總筆數
         self.qty_minute = 0           # 當分鐘成交量
         self.qty_total = 0            # 總成交量
@@ -34,19 +34,19 @@ class T1MarketData:                                             # T1 行情資�
         self.last_tick_count = 0
         self.last_stat_update = self.t0.tm_0845
         self.last_gui_update = self.t0.tm_0845 - datetime.timedelta(seconds=15)
-        # ========== K線生成相關 ==========
+        # K線生成相關 
         self.tick_buffer = []         # 當前分鐘的tick緩衝區 [(ts, price, qty), ...]
         self.last_kline = None        # 上一根K線（用於補全）
         self.last_close_price = None  # 上一根K線收盤價（用於補全空K線）
         self.current_minute_end = self.t0.tm_0845 + datetime.timedelta(minutes=1)
-        # ========== GUI 增強版K線緩衝區 ==========
+        # GUI 增強版K線緩衝區
         self.enhanced_klines_buffer = []  # 儲存原始K線，用於計算指標
-        # ========== 資料來源模式 ==========
+        # 資料來源模式 
         self.use_hist = False         # 是否正在回補歷史
         self.hist_gen = None          # 歷史回補 generator
-        self.tick_gen = None          # 模擬盤 generator
-        # ========== 初始化參考價 ==========
-        self.prix=0
+        self.tick_gen = None          # 模擬盤   generator
+        self.prix=0                   # 初始化參考價  
+        utils.global_state.update_specific_field("TOP_SYMBOL",utils.global_state.symbol) # 商品代號-小台指近月
         # ========== 啟動訊息 ==========
         msg0 = f"✅ T1啟動中({utils.get_tstr(global_params)})..."
         utils.output_msg_log(msg0, self.logger)
@@ -376,14 +376,19 @@ class T1MarketData:                                             # T1 行情資�
         # 更新全局最新tick
         if  self.tick_count == 1 :
             self.prix = self.spfapi.get_prev_reference()
-            utils.global_state.update_specific_field("TOP_SYMBOL",utils.global_state.symbol) # 商品代號-小台指近月
+            #utils.global_state.update_specific_field("TOP_SYMBOL",utils.global_state.symbol) # 商品代號-小台指近月
             utils.global_state.g_today_open   = pri0                    
             utils.global_state.update_specific_field("TOP_OPEN",f'開:{pri0}')          # 當日開盤價
             utils.global_state.update_specific_field("TOP_REF", f'昨:{self.prix}')     # 昨收參考價
+            utils.global_state.update_specific_field("TOP_POS", f'持倉:{utils.global_state.g_position}') # 持倉 
         utils.global_state.g_latest_tick_dt0 = dt0
         utils.global_state.g_latest_tick_price = pri0
-        if pri0 > utils.global_state.g_latest_tick_pri_h: utils.global_state.g_latest_tick_pri_h = pri0 # 當日最高價
-        if pri0 < utils.global_state.g_latest_tick_pri_l: utils.global_state.g_latest_tick_pri_l = pri0 # 當日最低價
+        if pri0 > utils.global_state.g_latest_tick_pri_h: 
+            utils.global_state.g_latest_tick_pri_h = pri0 # 當日最高價
+            utils.global_state.update_specific_field("TOP_HIGH", f'高:{pri0}')
+        if pri0 < utils.global_state.g_latest_tick_pri_l:
+            utils.global_state.g_latest_tick_pri_l = pri0 # 當日最低價
+            utils.global_state.update_specific_field("TOP_LOW",  f'低:{pri0}')   
         # 檢查是否跨分鐘
         if dt0 >= self.current_minute_end:
             self.last_close_price = self._process_minute_transition(dt0, self.last_close_price )
@@ -391,9 +396,6 @@ class T1MarketData:                                             # T1 行情資�
         self.tick_buffer.append((dt0, pri0, qty0))  # 將tick加入當前分鐘緩衝區（一定要做）
         # 回補模式：只更新必要內部變數，不更新GUI
         if self.use_hist:   return
-        # 非回補模式：只更新必要內部變數，不更新GUI
-        if pri0 > utils.global_state.g_latest_tick_pri_h:  utils.global_state.update_specific_field("TOP_HIGH", f'高:{pri0}')   
-        if pri0 < utils.global_state.g_latest_tick_pri_l:  utils.global_state.update_specific_field("TOP_LOW",  f'低:{pri0}')   
         self._update_gui_fields(dt0, pri0, qty0)    # 更新 GUI
     def _cleanup(self):                                         # 清理資源，輸出最後一根K線
         if self.tick_buffer:

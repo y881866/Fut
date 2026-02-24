@@ -205,6 +205,14 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         self.volume_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
         top_sizer.Add(self.volume_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 5)
         self.field_displays["TOP_VOLUME"] = self.volume_ctrl
+        # 持倉欄位 (TextCtrl)
+        self.pos_ctrl = wx.TextCtrl( top_panel, value="持倉:-",
+            style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE, size=(80, 24))
+        self.pos_ctrl.SetFont(wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD))
+        self.pos_ctrl.SetForegroundColour(wx.Colour(0, 0, 255))
+        self.pos_ctrl.SetBackgroundColour(wx.Colour(250, 250, 250))
+        top_sizer.Add(self.pos_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 25)
+        self.field_displays["TOP_POS"] = self.pos_ctrl
 
         top_sizer.AddStretchSpacer(1)
         
