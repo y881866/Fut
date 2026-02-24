@@ -223,6 +223,7 @@ class GlobalState:                                      # 全局状态管理类�
         self._m_df[['o', 'h', 'l', 'c', 'v']] = self._m_df[['o', 'h', 'l', 'c', 'v']].astype('int32')
         # GUI字段更新队列
         self.gui_field_queue = queue.Queue(maxsize=1000)
+        self.or_queue = queue.Queue(maxsize=10) 
         # GUI K線歷史存儲 
         self._gui_kline = []                            # 存儲所有日盤K線（300根）
         self._gui_kline_lock = threading.RLock()        # K線數據鎖（使用RLock更安全）
@@ -354,7 +355,7 @@ class GlobalState:                                      # 全局状态管理类�
         return self._g_prev_refence
     @g_prev_refence.setter
     def g_prev_refence(self, value):
-        self._g_prev_refence = value
+        self._g_prev_refence = int(value)
  
     @property
     def g_today_open(self):

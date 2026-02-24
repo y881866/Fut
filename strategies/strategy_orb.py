@@ -3,6 +3,7 @@
 # 版本:         _02:20260217 (配合新架構)
 # -------------------------------------------------------------------------#
 import datetime
+import time
 import Class_utils as utils
 from Class_utils import BaseStrategy, StrategyConstants as Const
 class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策略
@@ -165,12 +166,14 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         self.or_volume_avg = sum(k['Volume'] for k in self.or_klines) / len(self.or_klines)
         if self.or_min_range <= self.or_range <= self.or_max_range:
             self.or_valid = True
+            utils.global_state.or_queue.put({'valid': True, 'high': self.or_high, 'low': self.or_low, 'timestamp': time.time()})
             msg0=f"✅ OR有效 | H:{self.or_high} L:{self.or_low} R:{self.or_range}"
         else:
             self.or_valid = False
             self.trading_enabled = False            # 停止策略運行
             reason = "太窄" if self.or_range < self.or_min_range else "太寬"
             msg0=f"⚠️ OR無效({reason} [{self.or_min_range},{self.or_max_range}] ) | R:{self.or_range} H:{self.or_high} L:{self.or_low}"
+            utils.global_state.or_queue.put({'valid': False, 'high': self.or_high, 'low': self.or_low, 'timestamp': time.time()})
         self.logger.info(msg0)
         self.update_or_status(msg0) 
         self.or_calculated = True

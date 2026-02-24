@@ -15,7 +15,8 @@ import queue
 from typing import Literal
 import shioaji as sj
 import pandas as pd 
-import numpy  as np                        
+import numpy  as np  
+from contextlib import redirect_stdout, redirect_stderr                      
 import Class_utils as utils
 logging.getLogger('filelock').setLevel(logging.WARNING)
 logging.getLogger("shioaji").setLevel(logging.ERROR)
@@ -48,17 +49,10 @@ class SPFAPI:
                 if not secret_key or not api_key:
                     raise utils.ConfigError("配置文件缺少 api_key 或 secret_key")           
                 # 临时重定向stdout和stderr以捕获API直接输出的网络连接信息
-                original_stdout = sys.stdout
-                original_stderr = sys.stderr
-                sys.stdout = open(os.devnull, 'w')
-                sys.stderr = open(os.devnull, 'w')
-                try:
-                    # 3. 执行登录（模拟盘/正式盘通用）
+                with open(os.devnull, 'w') as d, redirect_stdout(d), redirect_stderr(d):
+                # 3. 执行登录（模拟盘/正式盘通用）
                     self.accounts = self.api.login(api_key = api_key, secret_key= secret_key, subscribe_trade=True)
                     time.sleep(5)
-                finally:
-                    sys.stdout = original_stdout
-                    sys.stderr = original_stderr
                 # 4. 仅正式盘执行CA激活（模拟盘跳过）
                 if not self.simu:                                         
                     ca_path = os.path.join(self.db_path, 'Sinopac.pfx')
@@ -102,7 +96,9 @@ class SPFAPI:
             self.code=contract.symbol  # 商品代號(小台指近月)
             self.contract = contract
             utils.global_state.symbol = self.code 
-            self.api.quote.subscribe(self.api.Contracts.Futures.MXF[self.code],quote_type = sj.constant.QuoteType.Tick,version = sj.constant.QuoteVersion.v1,)  # 訂閱商品代號 
+            with open(os.devnull, 'w') as d, redirect_stdout(d), redirect_stderr(d):
+                self.api.quote.subscribe(self.api.Contracts.Futures.MXF[self.code],quote_type = sj.constant.QuoteType.Tick,version = sj.constant.QuoteVersion.v1,)  # 訂閱商品代號 
+                time.sleep(3)
             # ✅ 直接在這裡取得參考價！
             try:
                 if self.contract is not None:
@@ -122,8 +118,10 @@ class SPFAPI:
         except Exception as e:
             raise utils.APIInitializationError(f"取得小台指近月商品代號失敗: {str(e)}")
     def unsubscribe_MXFcode(self):                      # 取消訂閱小台指近月商品代號 
-        self.api.quote.unsubscribe(self.api.Contracts.Futures.MXF[self.code])
-        self.api.set_order_callback(lambda stat, msg: None)
+        with open(os.devnull, 'w') as d, redirect_stdout(d), redirect_stderr(d):
+            self.api.quote.unsubscribe(self.api.Contracts.Futures.MXF[self.code])
+            self.api.set_order_callback(lambda stat, msg: None)
+            time.sleep(3)
         msg0=f"✅ 取消訂閱商品代號 成功. {self.code} "
         utils.output_msg_log(msg0, self.logger, logging.INFO) 
         return msg0
@@ -134,23 +132,18 @@ class SPFAPI:
             tick_data = [tick.datetime, int(tick.close), tick.volume]   # 閹割了許多功能(其他欄位)
             self.t_que.put(tick_data)                                   # tick.datetime 資料型態是 datetime.datetime
         # 临时重定向stdout和stderr以捕获API直接输出的网络连接信息
-        original_stdout = sys.stdout
-        original_stderr = sys.stderr
-        sys.stdout = open(os.devnull, 'w')
-        sys.stderr = open(os.devnull, 'w')             
-        try:       
-            self.api.quote.set_on_tick_fop_v1_callback(quote_callback)      # 綁定回調函數
-            time.sleep(1)
-            return "✅ 綁定 回調函數 (即時行情) 成功."
-        except Exception as e:
-            raise utils.APIInitializationError(f"綁定即時行情回調失敗: {str(e)}")
-        finally:
-            sys.stdout = original_stdout
-            sys.stderr = original_stderr
+        with open(os.devnull, 'w') as d, redirect_stdout(d), redirect_stderr(d):         
+            try:       
+                self.api.quote.set_on_tick_fop_v1_callback(quote_callback)      # 綁定回調函數
+                time.sleep(3)
+                return "✅ 綁定 回調函數 (即時行情) 成功."
+            except Exception as e:
+                raise utils.APIInitializationError(f"綁定即時行情回調失敗: {str(e)}")
     def unbind_quote_callback(self):                    # 解綁回調函數 (即時行情)
-        try:       
-            self.api.quote.set_on_tick_fop_v1_callback(None)      # 解綁回調函數
-            time.sleep(1)
+        try: 
+            with open(os.devnull, 'w') as d, redirect_stdout(d), redirect_stderr(d):      
+                self.api.quote.set_on_tick_fop_v1_callback(None)      # 解綁回調函數
+                time.sleep(3)
             utils.output_msg_log(f"✅ 解綁回調函數 (即時行情) 成功.", self.logger, logging.INFO)
         except Exception as e:
             utils.output_msg_log(f"❌ 解綁回調函數 (即時行情) 失敗 | 錯誤：{str(e)}",self.logger,logging.ERROR)

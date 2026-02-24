@@ -616,12 +616,12 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         latest = df.iloc[-1]
         first = df.iloc[0]
         # 取得參考價
-        y_pri = utils.global_state.g_prev_refence
-        if y_pri == 0:
-            y_pri = latest['Close']
+        self.y_pri = utils.global_state.g_prev_refence
+        if self.y_pri == 0:
+            self.y_pri = latest['Close']
         # 計算漲跌
-        price_change = latest['Close'] - y_pri
-        change_pct = (price_change / y_pri * 100) if y_pri > 0 else 0
+        price_change = latest['Close'] - self.y_pri
+        change_pct = (price_change / self.y_pri * 100) if self.y_pri > 0 else 0
         color = self.COLOR_UP if price_change >= 0 else self.COLOR_DOWN
         arrow = '▲' if price_change >= 0 else '▼'
         # 持倉狀態
@@ -635,7 +635,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         #close_str = f"{latest['Close']:6.0f}"
         #vol_str = f"{latest['Volume']:.0f}/{df['Volume'].sum():.0f}"
         #diff_str = f"{arrow}{abs(price_change):.0f}({change_pct:+.2f}%)"
-        #title = (f" {dt_str}      C:{close_str} {diff_str}  O:{open_str}  H:{high_str}  L:{low_str} V:{vol_str}  pC:{y_pri} | POS:{pos_text}")
+        #title = (f" {dt_str}      C:{close_str} {diff_str}  O:{open_str}  H:{high_str}  L:{low_str} V:{vol_str}  pC:{self.y_pri} | POS:{pos_text}")
         #ax_kline.set_title(title, fontsize=11, color=color, loc='left', pad=8, fontweight='bold')
     def _add_legends(self, ax_kline, ax_vol, ax_macd):              # 為三個子圖分別添加圖例
         legend_kwargs = {
@@ -661,7 +661,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         #       df: 包含所有資料的 DataFrame
         #
         # 繪製昨日收盤價參考線
-        if self.y_pri > 0: ax_kline.axhline(y=self.y_pri, color='#AAAAAA', linestyle='-', linewidth=1.0, alpha=0.8, label=f'昨收:{self.y_pri:.0f}')
+        if self.y_pri > 0: ax_kline.axhline(y=self.y_pri, color='#AAAAAA', linestyle='-', linewidth=1.0, alpha=0.8, label=f'昨收:{self.y_pri:6d}')
         # 1. 繪製 OR 區間線
         if self.or_range:
             or_high, or_low = self.or_range
@@ -670,10 +670,10 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         # 2. 繪製停損線
         if self.stop_loss_price:
             ax_kline.axhline(y=self.stop_loss_price, color=self.COLOR_STOP_LOSS, linestyle='-', linewidth=2, label=f'停損:{self.stop_loss_price:.0f}')
-        # 3. 繪製進出場標記（使用原有的 _draw_trade_markers 方法）
-        self._draw_trade_markers(ax_kline, ax_vol, ax_macd)
-        # 4. 設定圖表標題（含最新價、漲跌、持倉）
+        # 3. 設定圖表標題（含最新價、漲跌、持倉）
         self._set_chart_title(ax_kline, df)
+        # 4. 繪製進出場標記（使用原有的 _draw_trade_markers 方法）
+        self._draw_trade_markers(ax_kline, ax_vol, ax_macd)
         # 5. 加入圖例
         self._add_legends(ax_kline, ax_vol, ax_macd)
         self.logger.debug("_add_annotations: 註釋加入完成")

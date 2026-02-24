@@ -229,6 +229,23 @@ class T4Engine:                 # T4 策略執行引擎
             self.logger.info("📊 當日交易記錄")
             for i, t in enumerate(self.strategy.trade_history, 1):
                 self.logger.info(f"  #{i} | {t['time']} | {t['direction']} | 進:{t['entry']} 出:{t['exit']} | {t['pnl_points']}點")
+    def _check_or_queue(self):                                                          # 檢查 OR queue 是否有新值
+        try:
+            while True:  # 一次把所有累積的 OR 都處理掉
+                or_data = utils.global_state.or_queue.get_nowait()
+                
+                # 不管有效無效，都傳給 GUI（無效的話可以清掉舊線）
+                if hasattr(self, 'gui') and self.gui:
+                    if or_data.get('valid', False):
+                        self.gui.set_or_range(or_data['high'], or_data['low'])
+                        self.logger.info(f"📊 OR有效: {or_data}")   
+                    else:
+                        # 如果無效，可以傳 None 讓 GUI 清掉線
+                        self.gui.set_or_range(None, None)
+                        self.logger.info(f"📊 OR無效: {or_data}")
+                
+        except queue.Empty:
+            pass
     # 5. 主循環
     def run(self):                                                                      # T4 主循環
         # 顯示啟動訊息
@@ -236,6 +253,7 @@ class T4Engine:                 # T4 策略執行引擎
         or_start = getattr(self.strategy, 'or_start', 'N/A')
         or_end = getattr(self.strategy, 'or_end', 'N/A')
         utils.global_state.update_specific_field("T4_mg1", f"✅ T4啟動 | 策略:{strategy_name} OR:{or_start}~{or_end}" )
+        msg0=''
         self.last_open_action = None
         self.last_heartbeat = time.time()
         while not utils.global_state.flg_close:
@@ -262,6 +280,8 @@ class T4Engine:                 # T4 策略執行引擎
                 self.logger.info(msg0)
                 utils.global_state.update_specific_field("T4_mg1", msg0)
                 self.last_heartbeat = time.time()
+            # 檢查 OR queue
+            self._check_or_queue()
             try:
                 # 取得K線
                 kline = utils.global_state.q_kline.get(timeout=1)
@@ -279,6 +299,7 @@ class T4Engine:                 # T4 策略執行引擎
                 # 處理信號
                 if signal:
                     self.last_open_action = self._handle_signal(signal, current_idx)
+                    self.gui.set_stop_loss(signal['stop'])
                     # 記錄淨值（供回測）
                     self.equity_curve.append({
                         'timestamp': kline['Time'],
@@ -304,3 +325,4 @@ class T4Engine:                 # T4 策略執行引擎
 def T4_strategy(global_params, gui):                                                # 原有函數式入口（向後相容）
     engine = T4Engine(global_params, gui)
     engine.run()
+    # 持倉:<function T3_proc_callback.<locals>.get_position at 0x794c6d6406

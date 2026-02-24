@@ -86,11 +86,12 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
                 msg_trd = msg0 if msg_trd is None else f"{msg_trd}\n{msg0}"
                 utils.global_state.update_specific_field("T3_trd", msg_trd ) 
                 put_position(new_pos)               # 更新持倉  
-                notify_t4('deal', 'filled', trd, trd.get('o_no'))        
-                msg0 = f"💓 T3運行中({utils.get_tstr(global_params)})... | 持倉更新: {current_pos} → {get_position()} " 
+                notify_t4('deal', 'filled', trd, trd.get('o_no'))  
+                pos0 =  get_position()     
+                msg0 = f"💓 T3運行中({utils.get_tstr(global_params)})... | 持倉更新: {current_pos} → {pos0} " 
                 utils.output_msg_log(msg0, logger)
                 utils.global_state.update_specific_field("T3_mg1", msg0)
-                utils.global_state.update_specific_field("TOP_POS", f'持倉:{get_position}')              
+                utils.global_state.update_specific_field("TOP_POS", f'持倉:{pos0}')              
             except queue.Empty:
                 time.sleep(0.5)
                 continue
