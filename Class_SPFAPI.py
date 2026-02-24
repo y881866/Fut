@@ -27,9 +27,9 @@ class SPFAPI:
         self.t_que = queue.Queue()                                          # 即時行情佇列
         self.order_que = queue.Queue()                                      # 委託單 佇列
         self.trade_que = queue.Queue()                                      # 成交單 佇列
-        self.simu=global_params.simu                                                      # 模擬盤參數
+        self.simu=global_params.simu                                        # 模擬盤參數
         self.contract=None
-        self.api = sj.Shioaji(simulation=self.simu)                              # 建立 api 連線 (True 模擬環境 / False 正式環境)
+        self.api = sj.Shioaji(simulation=self.simu)                         # 建立 api 連線 (True 模擬環境 / False 正式環境)
     # 登入(帳號/密碼/憑證/密鑰--------------------------------------------------#
     def proc_login(self):                               # 登入作業  讀取配置數據文件/(CA),(密鑰)   
         CONF_FN = 'confut_001.json'
@@ -100,8 +100,22 @@ class SPFAPI:
         try:
             contract = min(valid_contracts, key=lambda x: x.delivery_date)  # 小台指近月  
             self.code=contract.symbol  # 商品代號(小台指近月)
+            self.contract = contract
             utils.global_state.symbol = self.code 
             self.api.quote.subscribe(self.api.Contracts.Futures.MXF[self.code],quote_type = sj.constant.QuoteType.Tick,version = sj.constant.QuoteVersion.v1,)  # 訂閱商品代號 
+            # ✅ 直接在這裡取得參考價！
+            try:
+                if self.contract is not None:
+                    ref_price = self.contract.reference
+                    if ref_price > 0:
+                        utils.global_state.g_prev_refence = ref_price
+                        self.logger.info(f"✅ 取得參考價: {ref_price}")
+                    else:
+                        self.logger.warning(f"⚠️ 參考價異常: {ref_price}")
+                else:
+                    self.logger.warning("⚠️ contract 為 None，無法取得參考價")
+            except Exception as e:
+                self.logger.error(f"❌ 取得參考價失敗: {e}")            
             return f"✅ 取得+訂閱 商品代號 成功. {self.code} "
         except utils.TradingSystemError:
             raise
@@ -153,7 +167,7 @@ class SPFAPI:
                 price=pri,
                 quantity=qty,
                 price_type=sj.constant.FuturesPriceType.LMT,  # 默认使用限价
-                order_type=sj.constant.OrderType.ROD,         # 默认使用ROD
+                order_type=sj.constant.OrderType.IOC,         # 默认使用IOC   ROD
                 octype=sj.constant.FuturesOCType.Auto,        # 默认使用自动开平
                 account=self.api.futopt_account               # 使用期货期权账户
             )                                                 # 建構訂單
@@ -413,9 +427,7 @@ class SPFAPI:
         y_close = df['c'].iloc[-1]
         utils.output_msg_log(f"✅ 成功取得{date0} 收盤價={y_close}", self.logger, logging.INFO)  
         return(y_close)
-    def get_prev_reference():                           # 取得參考價 (上一日結算價) 
-        y_refence = self.contract.reference 
-        utils.output_msg_log(f"✅ 成功取得{date0} 參考價={y_refence}", self.logger, logging.INFO)  
-        return(y_refence)
+    def get_prev_reference(self):                       # 取得參考價 (上一日結算價) 
+        return utils.global_state.g_prev_refence
 
 #===========================================================================#

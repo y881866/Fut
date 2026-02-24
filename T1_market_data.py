@@ -9,6 +9,7 @@ import queue
 import pandas as pd
 import numpy as np
 import Class_utils as utils
+from Class_utils import StrategyConstants as Const
 logger = logging.getLogger('T1_PROC')
 class T1MarketData:                                             # T1 行情資料處理類別 
     # 負責從 API 獲取即時 tick，生成1分鐘K線，
@@ -45,19 +46,12 @@ class T1MarketData:                                             # T1 行情資�
         self.hist_gen = None          # 歷史回補 generator
         self.tick_gen = None          # 模擬盤 generator
         # ========== 初始化參考價 ==========
-        self.prix=self._init_reference_price()
-        utils.global_state.g_prev_refence = self.prix 
+        self.prix=0
         # ========== 啟動訊息 ==========
         msg0 = f"✅ T1啟動中({utils.get_tstr(global_params)})..."
         utils.output_msg_log(msg0, self.logger)
         utils.global_state.update_specific_field("T1_mg1", msg0)
-    def _init_reference_price(self):                            # 初始化參考價（昨日收盤價）
-        if self.params.simu:
-            d_str = self.params.simu_date.strftime('%Y-%m-%d')
-            prix = self.spfapi.get_y_close(d_str)
-        else:
-            prix = self.spfapi.get_prev_refence()
-        return prix     
+        self.last_heartbeat = time.time()
     # ========== 資料來源處理 ==========   
     def _setup_data_source(self):                               # 設定資料來源（歷史回補、模擬、即時）
         now = datetime.datetime.now()        
@@ -260,7 +254,9 @@ class T1MarketData:                                             # T1 行情資�
         else:
             update_interval = datetime.timedelta(seconds=1)
         now = datetime.datetime.now()
-
+        if self.use_hist:                   # 回補模式只更新內部變數，不更新GUI
+            if pri0 != self.last_pri: self.last_pri = pri0
+            return
         if now - self.last_gui_update >= update_interval:
             self.last_gui_update  = now
             if pri0 != self.last_pri:       # 只在數值有變化時才更新
@@ -295,6 +291,7 @@ class T1MarketData:                                             # T1 行情資�
         # 設定資料來源
         self._setup_data_source()
         last_processed_time = self.t0.tm_0845
+        self.last_heartbeat = time.time()
         while not utils.global_state.flg_close:
             # 檢查是否超過結束時間
             if utils.get_current_time(self.params) > self.t0.tm_t1_end:
@@ -302,6 +299,12 @@ class T1MarketData:                                             # T1 行情資�
                 utils.output_msg_log(msg0, self.logger)
                 utils.global_state.update_specific_field("T1_mg1", msg0)
                 break
+            # 心跳
+            if time.time() - self.last_heartbeat >= Const.HEARTBEAT_INTERVAL:
+                msg0 = f"💓 T1運行中({utils.get_tstr(self.params)})..."
+                self.logger.info(msg0)
+                utils.global_state.update_specific_field("T1_mg1", msg0)
+                self.last_heartbeat = time.time()
             try:
                 # 取得下一筆 tick
                 tick0 = self._get_next_tick()
@@ -372,27 +375,26 @@ class T1MarketData:                                             # T1 行情資�
         self.qty_total += qty0
         # 更新全局最新tick
         if  self.tick_count == 1 :
+            self.prix = self.spfapi.get_prev_reference()
             utils.global_state.update_specific_field("TOP_SYMBOL",utils.global_state.symbol) # 商品代號-小台指近月
             utils.global_state.g_today_open   = pri0                    
             utils.global_state.update_specific_field("TOP_OPEN",f'開:{pri0}')          # 當日開盤價
             utils.global_state.update_specific_field("TOP_REF", f'昨:{self.prix}')     # 昨收參考價
         utils.global_state.g_latest_tick_dt0 = dt0
         utils.global_state.g_latest_tick_price = pri0
-        if pri0 > utils.global_state.g_latest_tick_pri_h:
-            utils.global_state.g_latest_tick_pri_h = pri0
-            utils.global_state.update_specific_field("TOP_HIGH", f'高:{pri0}')          # 當日最高價
-        if pri0 < utils.global_state.g_latest_tick_pri_l:
-            utils.global_state.g_latest_tick_pri_l = pri0
-            utils.global_state.update_specific_field("TOP_LOW",  f'低:{pri0}')          # 當日最低價
+        if pri0 > utils.global_state.g_latest_tick_pri_h: utils.global_state.g_latest_tick_pri_h = pri0 # 當日最高價
+        if pri0 < utils.global_state.g_latest_tick_pri_l: utils.global_state.g_latest_tick_pri_l = pri0 # 當日最低價
         # 檢查是否跨分鐘
         if dt0 >= self.current_minute_end:
             self.last_close_price = self._process_minute_transition(dt0, self.last_close_price )
-            self.qty_minute = qty0  # 重置分鐘成交量
-            utils.global_state.update_specific_field("T1_mg1",  f"💓 T1運行中({utils.get_tstr(self.params)})..." )
-        # 將tick加入當前分鐘緩衝區
-        self.tick_buffer.append((dt0, pri0, qty0))
-        # 更新 GUI
-        self._update_gui_fields(dt0, pri0, qty0)
+            self.qty_minute = qty0                  # 重置分鐘成交量
+        self.tick_buffer.append((dt0, pri0, qty0))  # 將tick加入當前分鐘緩衝區（一定要做）
+        # 回補模式：只更新必要內部變數，不更新GUI
+        if self.use_hist:   return
+        # 非回補模式：只更新必要內部變數，不更新GUI
+        if pri0 > utils.global_state.g_latest_tick_pri_h:  utils.global_state.update_specific_field("TOP_HIGH", f'高:{pri0}')   
+        if pri0 < utils.global_state.g_latest_tick_pri_l:  utils.global_state.update_specific_field("TOP_LOW",  f'低:{pri0}')   
+        self._update_gui_fields(dt0, pri0, qty0)    # 更新 GUI
     def _cleanup(self):                                         # 清理資源，輸出最後一根K線
         if self.tick_buffer:
             self._flush_kline(self.current_minute_end, self.tick_buffer, self.last_close_price )

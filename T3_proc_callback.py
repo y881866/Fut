@@ -30,7 +30,7 @@ import queue
 import datetime
 import logging
 import Class_utils as utils
-
+from Class_utils import StrategyConstants as Const
 def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成交回报 
     logger = logging.getLogger('T3_PROC')
     t0 = global_params.t0
@@ -57,15 +57,18 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
     msg0=f"✅ T3啟動中({utils.get_tstr(global_params)}) (處理委託/成交回報) | 當前持倉:{get_position()} " 
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T3_mg1", msg0)
-    last_heartbeat_time = time.time()                            # 心跳日志计数器（每5分钟记录一次）
+    last_heartbeat = time.time()                            # 心跳日志计数器（每5分钟记录一次）
     msg_trd = None
     msg_ord = None
     try:
         while not utils.global_state.flg_close:
-            if utils.get_current_time(global_params) > t0.tm_t3_end:
-                utils.output_msg_log(f"⏰ T3 結束時間已到 ({t0.tm_t3_end.strftime('%H:%M')})，自動結束", logger)
-                break
-            current_time = time.time()
+            if utils.get_current_time(global_params) > t0.tm_t3_end:  break
+            # 心跳
+            if time.time() - last_heartbeat >= Const.HEARTBEAT_INTERVAL:
+                msg0 = f"💓 T3運行中({utils.get_tstr(global_params)})... | 當前持倉:{get_position()}"
+                logger.info(msg0)
+                utils.global_state.update_specific_field("T3_mg1", msg0)
+                ast_heartbeat = time.time()
             # 處理成交回報
             try:
                 trd = spfapi.trade_que.get(block=False)     # 取得 成交單內容
@@ -110,17 +113,12 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
                 msg0 = f"❌ 【委託回報異常】{str(e)}"
                 utils.output_msg_log(msg0, logger, logging.ERROR)
                 utils.global_state.update_specific_field("T3_mg1", msg0, {"color": "red"}) 
-            # 心跳監控（每300秒記錄一次）
-            if current_time - last_heartbeat_time >= 300:
-                msg0 = f"💓 T3運行中({utils.get_tstr(global_params)})... | 當前持倉:{get_position()}"
-                #utils.output_msg_log(msg0, logger)
-                last_heartbeat_time = current_time
             time.sleep(0.5)  # 50ms休眠（隊列空時））
     except Exception as e:
         error_msg = f"❌ T3線程異常({utils.get_tstr(global_params)})... {str(e)}"
         utils.output_msg_log(error_msg, logger, logging.ERROR)
         utils.global_state.update_specific_field("T3_mg1", f"錯誤: {str(e)[:50]}", {"color": "red", "blink": True})       
     finally:
-        final_msg = f"🛑 T3線程結束({utils.get_tstr(global_params)}) "
+        final_msg = f"⏰ T3線程結束({utils.get_tstr(global_params)}) 時間已到,自動結束 "
         utils.output_msg_log(final_msg, logger, logging.INFO)
         utils.global_state.update_specific_field("T3_mg1", final_msg, {"color": "gray"})

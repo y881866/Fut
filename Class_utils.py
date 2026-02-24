@@ -101,7 +101,7 @@ class GlobalParams:                                     # 全局统一参数类�
             if dt is None:
                 self.today = datetime.date.today()
             else:
-                self.today = dt.date()
+                self.today = dt
             self.tm_0840 = datetime.datetime.combine(self.today, datetime.time(8, 40, 0))
             self.tm_0845 = datetime.datetime.combine(self.today, datetime.time(8, 45, 0))
             self.tm_1345 = datetime.datetime.combine(self.today, datetime.time(13, 45, 0))

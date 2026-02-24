@@ -96,7 +96,10 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
             self.cleanup()
     def _wait_for_market_open(self, t0):        # 等待開盤時間（僅實盤）
         if not self.global_params.simu:
-            self.gui.wait_time_gui(t0.tm_0840, '等待開盤(08:40)')
+            utils.global_state.update_specific_field( "T0_mg1", f"⏰ 等待開盤 {t0.tm_0840.strftime('%H:%M:%S')}..."   )   
+            # 等待但不操作 GUI
+            while datetime.datetime.now() < t0.tm_0840 and not utils.global_state.flg_close:
+                time.sleep(1)
     def _handle_error(self, message):           # 統一錯誤處理
         utils.output_msg_log(message, self.logger, logging.ERROR)
         utils.global_state.update_specific_field("T0_mg1", message, {"color": "red"})
@@ -113,8 +116,8 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
 # ---------------------------------------------------------------------------------------------------------#
 def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程控制
     # 1. 設定參數
-    d_str = '2025-12-31'
-    simu = True     # 模擬盤
+    d_str = '2026-02-06'
+    simu = False    # 模擬盤
     logger = setup_logging() 
     # 2. 初始化 GlobalParams（主程式唯一負責）
     global_params = _init_global_params(simu, d_str,logger)

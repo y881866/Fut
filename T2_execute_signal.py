@@ -16,6 +16,7 @@ import time
 import queue
 import datetime
 import Class_utils as utils
+from Class_utils import StrategyConstants as Const
 
 def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單（不處理回報，不回傳結果） 
     logger = logging.getLogger('T2_PROC')
@@ -150,9 +151,10 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
                 signal = utils.global_state.q_t4_to_t2.get(block=True, timeout=1)   # 等待信號（阻塞 1 秒）
                 utils.global_state.q_t4_to_t2.task_done()
             except queue.Empty:
-                if time.time() - last_heartbeat >= 300:         # 心跳日誌（每 5 分鐘）
+                # 心跳
+                if time.time() - last_heartbeat >= Const.HEARTBEAT_INTERVAL:
                     msg0 = f"💓 T2運行中({utils.get_tstr(global_params)})等待T4交易信號..."
-                    #utils.output_msg_log(msg0, logger)
+                    logger.info(msg0)
                     utils.global_state.update_specific_field("T2_mg1", msg0)
                     last_heartbeat = time.time()
                 time.sleep(0.5)

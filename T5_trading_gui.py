@@ -620,18 +620,15 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         pos_map = {1: '[多單]', -1: '[空單]', 0: '[空倉]'}
         pos_text = pos_map.get(self.current_position, '[空倉]')
         # 組裝標題字串
-        dt_str = df.index[-1].strftime('%Y-%m-%d %H:%M:%S')
-        open_str = f"{latest['Open']:6.0f}/{first['Open']:6.0f}"
-        high_str = f"{latest['High']:6.0f}/{df['High'].max():6.0f}"
-        low_str = f"{latest['Low']:6.0f}/{df['Low'].min():6.0f}"
-        close_str = f"{latest['Close']:6.0f}"
-        vol_str = f"{latest['Volume']:.0f}/{df['Volume'].sum():.0f}"
-        diff_str = f"{arrow}{abs(price_change):.0f}({change_pct:+.2f}%)"
-        title = (f" {dt_str}      C:{close_str} {diff_str}       "
-                f"O:{open_str}  H:{high_str}  L:{low_str}  "
-                f"V:{vol_str}  pC:{y_pri} | POS:{pos_text}")
-        ax_kline.set_title(title, fontsize=11, color=color, 
-                        loc='left', pad=8, fontweight='bold')
+        #dt_str = df.index[-1].strftime('%Y-%m-%d %H:%M:%S')
+        #open_str = f"{latest['Open']:6.0f}/{first['Open']:6.0f}"
+        #high_str = f"{latest['High']:6.0f}/{df['High'].max():6.0f}"
+        #low_str = f"{latest['Low']:6.0f}/{df['Low'].min():6.0f}"
+        #close_str = f"{latest['Close']:6.0f}"
+        #vol_str = f"{latest['Volume']:.0f}/{df['Volume'].sum():.0f}"
+        #diff_str = f"{arrow}{abs(price_change):.0f}({change_pct:+.2f}%)"
+        #title = (f" {dt_str}      C:{close_str} {diff_str}  O:{open_str}  H:{high_str}  L:{low_str} V:{vol_str}  pC:{y_pri} | POS:{pos_text}")
+        #ax_kline.set_title(title, fontsize=11, color=color, loc='left', pad=8, fontweight='bold')
     def _add_legends(self, ax_kline, ax_vol, ax_macd):              # 為三個子圖分別添加圖例
         legend_kwargs = {
             'loc': 'upper left',
@@ -820,7 +817,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         self.trade_markers = []
     def set_position(self, position):                               # 設定持倉狀態 (1=多, -1=空, 0=無)
         self.current_position = position
-# --------------------------------------------------------------------------#
+    # --------------------------------------------------------------------------#
 # 測試代碼
 if __name__ == "__main__":
     import random

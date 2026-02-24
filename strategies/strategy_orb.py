@@ -55,6 +55,53 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
     # ===== 抽象方法實作 =====
     def on_kline(self, kline, current_pos):         # 每根K線到來時處理 - 回傳信號
         kline_time = kline['Time'].time()
+        
+        # 記錄K線（永遠記錄，供OR計算用）
+        self.history_klines.append(kline)
+        current_idx = len(self.history_klines)
+        
+        # 收集OR區間（永遠計算，即使歷史K線也要算）
+        if not self.or_calculated:
+            self._collect_or_interval(kline)
+            if not self.or_calculated:
+                return None
+        
+        # ===== 新增：時間差檢查（實盤模式才需要） =====
+        if not self.context.global_params.simu: # 實盤模式
+            now = utils.global_state.g_latest_tick_dt0
+            time_diff = (now - kline['Time']).total_seconds()
+            
+            # 如果時間差大於90秒（1.5分鐘），視為歷史K線，不產生交易訊號
+            if time_diff > 90:
+                # 但還是要檢查強制平倉（重要！）
+                if current_pos != 0 and kline_time >= self.force_exit_t:
+                    return {
+                        "action": "close",
+                        "price": kline['Close'],
+                        "reason": "收盤清倉",
+                        "timestamp": int(kline['Time'].timestamp() * 1000)
+                    }
+                return None  # 歷史K線，不交易
+        
+        # 強制平倉檢查（即時K線或模擬盤才執行）
+        if current_pos != 0 and kline_time >= self.force_exit_t:
+            return {
+                "action": "close",
+                "price": kline['Close'],
+                "reason": "收盤清倉",
+                "timestamp": int(kline['Time'].timestamp() * 1000)
+            }
+        
+        # 主策略邏輯（只有即時K線才會執行到这里）
+        if current_pos == 0 and self.trade_count_today < self.max_trades_per_day and self.or_valid:
+            return self._check_entry(kline, kline_time, current_idx)
+        elif current_pos != 0 and self.entry_price is not None:
+            return self._manage_position(kline, current_pos, current_idx)
+        
+        return None
+    '''
+    def on_kline(self, kline, current_pos):         # 每根K線到來時處理 - 回傳信號
+        kline_time = kline['Time'].time()
         # 記錄K線
         self.history_klines.append(kline)
         current_idx = len(self.history_klines)
@@ -77,6 +124,7 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         elif current_pos != 0 and self.entry_price is not None:
             return self._manage_position(kline, current_pos, current_idx)
         return None
+    '''
     def on_confirm_success(self, signal):
         """確認成功後的回呼 - 更新策略狀態"""
         if signal['action'] in ['open_long', 'open_short']:

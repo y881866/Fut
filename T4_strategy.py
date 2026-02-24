@@ -249,8 +249,9 @@ class T4Engine:                 # T4 策略執行引擎
                 break
             # 心跳
             if time.time() - self.last_heartbeat >= Const.HEARTBEAT_INTERVAL:
-                self.logger.info(f"💓 T4運行中 | 策略:{self.strategy.name}")
-                utils.global_state.update_specific_field("T4_mg1", f"💓 運行中 | {self.strategy.name}")
+                msg0 = f"💓 T4運行中 | 策略:{self.strategy.name}"
+                self.logger.info(msg0)
+                utils.global_state.update_specific_field("T4_mg1", msg0)
                 self.last_heartbeat = time.time()
             try:
                 # 取得K線
