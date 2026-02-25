@@ -54,7 +54,7 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
         except queue.Full:
             logger.error("❌ q_t3_to_t4 已滿，回報通知遺失！")
     # 主循環 -----------------------------------------------------------#
-    msg0=f"✅ T3啟動中({utils.get_tstr(global_params)}) (處理委託/成交回報) | 當前持倉:{get_position()} " 
+    msg0=f"✅ T3啟動中({utils.get_tstr(global_params)}) | 當前持倉:{get_position()} " 
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T3_mg1", msg0)
     last_heartbeat = time.time()                            # 心跳日志计数器（每5分钟记录一次）
@@ -93,8 +93,7 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
                 utils.global_state.update_specific_field("T3_mg1", msg0)
                 utils.global_state.update_specific_field("TOP_POS", f'持倉:{pos0}')              
             except queue.Empty:
-                time.sleep(0.5)
-                continue
+                pass
             except Exception as e:
                 msg0 = f"❌ 【成交回報異常】{str(e)}"
                 utils.output_msg_log(msg0, logger, logging.ERROR)
@@ -116,6 +115,7 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
                 else:                       # 委託失敗 → 通知T4未成交
                     notify_t4('order', 'failed', ord, ord.get('o_no'))
             except queue.Empty:
+                time.sleep(0.1)
                 pass
             except Exception as e:
                 msg0 = f"❌ 【委託回報異常】{str(e)}"
@@ -126,6 +126,6 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
             msg0 = f"❌ T3線程異常({utils.get_tstr(global_params)})... {str(e)}"
             utils.output_msg_log(msg0, logger, logging.ERROR)
             utils.global_state.update_specific_field("T3_mg1", msg0, {"color": "red", "blink": True})       
-    msg1 = f"🛑 T3線程結束({utils.get_tstr(global_params)}) | {msg0}"
+    msg1 = f"📌 T3線程結束({utils.get_tstr(global_params)}) | {msg0}"
     utils.output_msg_log(msg1, logger, logging.INFO)
     utils.global_state.update_specific_field("T3_mg1", msg1, {"color": "gray"})

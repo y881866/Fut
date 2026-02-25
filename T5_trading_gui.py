@@ -243,8 +243,8 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         scroll_window = wx.ScrolledWindow(left_panel, style=wx.VSCROLL)
         scroll_window.SetScrollRate(0, 20)
         scroll_sizer = wx.BoxSizer(wx.VERTICAL)
-        
-        sections_order = ["系統區", "行情區", "交易區", "回報區", "策略區"]
+        sections_order = list(SECTION_TITLES.keys())
+        #sections_order = ["系統區", "行情區", "交易區", "回報區", "策略區"]
         for section_id in sections_order:
             section_panel = self.create_section_panel(scroll_window, section_id)
             scroll_sizer.Add(section_panel, 0, wx.EXPAND | wx.ALL, 3)
@@ -284,10 +284,18 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
                 if config.get("font") == "title":
                     continue
                 width = min(config.get("width", 180), 380)
+                # ✅ 修改這裡：根據 height_multiplier 設定高度
+                height_multiplier = config.get("height_multiplier", 1)
+                height = 24 * height_multiplier  # 基礎高度 24，乘以倍數
+                # 如果是多行欄位，使用 TE_MULTILINE 樣式
+                style = wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE
+                if height_multiplier > 1:
+                    style |= wx.TE_MULTILINE | wx.TE_WORDWRAP
+
                 text_ctrl = wx.TextCtrl(
                     inner_panel, value="--",
                     style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE,
-                    size=(width, 24)
+                    size=(width, height)
                 )
                 text_ctrl.SetFont(wx.Font(9, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL))
                 color_name = config.get("color", "black")
@@ -386,7 +394,8 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             klines = None
             if hasattr(utils.global_state, 'gui_kline_enhanced'):
                 klines = utils.global_state.gui_kline_enhanced
-                if klines:   self.logger.debug(f"使用增強版K線，共 {len(klines)} 筆")
+                if klines:
+                    self.logger.debug(f"使用增強版K線，共 {len(klines)} 筆")
             current_count = len(klines) if klines else 0
             self.kline_count_label.SetLabel(f"K線: {current_count}/{self.FIXED_KLINE_COUNT}")
             # 更新持倉狀態
@@ -517,19 +526,6 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             ax.set_axisbelow(True)                       # 格線在資料下方
         self.logger.debug(f"_setup_axes: 建立三個子圖完成")
         return ax_macd, ax_vol, ax_kline
-    def plot_candlestick(self, ax, df):                             # 繪製 K 線（台灣習慣：上漲紅、下跌綠）
-        for i in range(len(df)):
-            o, h, l, c = df['Open'].iloc[i], df['High'].iloc[i], df['Low'].iloc[i], df['Close'].iloc[i]
-            color = self.COLOR_UP if c >= o else self.COLOR_DOWN
-            # 繪製影線
-            ax.plot([i, i], [l, h], color=color, linewidth=0.8)
-            # 繪製實體
-            body_bottom = min(o, c)
-            body_height = abs(c - o)
-            if body_height > 0:
-                ax.bar(i, body_height, bottom=body_bottom, width=0.6, color=color, edgecolor=color)
-            else:
-                ax.plot([i-0.3, i+0.3], [c, c], color=color, linewidth=1)
     def plot_volume(self, ax, df):                                  # 繪製成交量（淺灰藍色）
         ax.bar(range(len(df)), df['Volume'].values, color=self.COLOR_VOL, alpha=0.7, width=0.6)
     def plot_macd(self, ax, df):                                    # 繪製 MACD 指標
@@ -589,10 +585,31 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
                 spine.set_color('#444444')
         # 5. 設定各子圖的 Y 軸範圍
         if len(df) > 0:
-            # K線 Y 軸範圍
+            # 基礎價格範圍
             price_min = df['Low'].min()
             price_max = df['High'].max()
-            price_margin = (price_max - price_min) * 0.05
+            # 收集所有重要價格參考線
+            reference_prices = []
+            # 昨收參考價
+            if utils.global_state.g_prev_refence > 0:
+                reference_prices.append(utils.global_state.g_prev_refence)
+            # OR區間
+            if self.or_range:
+                or_high, or_low = self.or_range
+                reference_prices.extend([or_high, or_low])
+            # 停損線
+            if self.stop_loss_price:
+                reference_prices.append(self.stop_loss_price)
+            # 進出場標記的價格 
+            if self.trade_markers:
+                for marker in self.trade_markers:
+                    reference_prices.append(marker['price'])
+            # 擴展範圍包含所有參考價格
+            if reference_prices:
+                price_min = min(price_min, min(reference_prices))
+                price_max = max(price_max, max(reference_prices))
+            # 預留空間（可以稍微加大，讓參考線不要貼邊）
+            price_margin = (price_max - price_min) * 0.08  # 8% 空間
             ax_kline.set_ylim(price_min - price_margin, price_max + price_margin)
             # 成交量 Y 軸範圍
             ax_vol.set_ylim(0, df['Volume'].max() * 1.1)
@@ -646,14 +663,11 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             'labelcolor': 'white',
             'framealpha': 0.8    }
         # K線圖圖例（可多列顯示）
-        if ax_kline.get_legend_handles_labels()[1]:
-            ax_kline.legend(ncol=6, **legend_kwargs)
+        if ax_kline.get_legend_handles_labels()[1]:  ax_kline.legend(ncol=8, **legend_kwargs)
         # 成交量圖圖例
-        if ax_vol.get_legend_handles_labels()[1]:
-            ax_vol.legend(ncol=2, **legend_kwargs)
+        if ax_vol.get_legend_handles_labels()[1]:    ax_vol.legend(ncol=4, **legend_kwargs)
         # MACD圖圖例
-        if ax_macd.get_legend_handles_labels()[1]:
-            ax_macd.legend(ncol=2, **legend_kwargs)    
+        if ax_macd.get_legend_handles_labels()[1]:   ax_macd.legend(ncol=4, **legend_kwargs)    
     def _add_annotations(self, ax_kline, ax_vol, ax_macd, df):      # 加入標題、圖例、交易標記等註釋
         # Args: ax_kline: K線圖的子圖
         #       ax_vol: 成交量子圖
@@ -661,15 +675,24 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         #       df: 包含所有資料的 DataFrame
         #
         # 繪製昨日收盤價參考線
-        if self.y_pri > 0: ax_kline.axhline(y=self.y_pri, color='#AAAAAA', linestyle='-', linewidth=1.0, alpha=0.8, label=f'昨收:{self.y_pri:6d}')
+        if self.y_pri > 0: 
+            ax_kline.axhline(y=self.y_pri, color='#FFFF00', linestyle='-', linewidth=1.0, alpha=0.8, label=f'昨收:{self.y_pri:6.0f}')
+            xlim = ax_kline.get_xlim()
+            right_x = xlim[1] - 5  # 右邊界往內縮一點
+            ax_kline.text(right_x, self.y_pri, '昨', fontsize=10, fontweight='bold', color='black',
+                bbox=dict(boxstyle='round,pad=0.3', facecolor='#FFFF00', edgecolor='#FFAA00', alpha=0.9))
         # 1. 繪製 OR 區間線
         if self.or_range:
             or_high, or_low = self.or_range
-            ax_kline.axhline(y=or_high, color=self.COLOR_OR_LINE, linestyle='--', linewidth=1.5, label=f'OR高:{or_high:.0f}')
-            ax_kline.axhline(y=or_low, color=self.COLOR_OR_LINE, linestyle='--',  linewidth=1.5, label=f'OR低:{or_low:.0f}')
+            ax_kline.axhline(y=or_high, color=self.COLOR_OR_LINE, linestyle='--', linewidth=1.2, label=f'OR高:{or_high:.0f}')
+            ax_kline.axhline(y=or_low, color=self.COLOR_OR_LINE, linestyle='--',  linewidth=1.2, label=f'OR低:{or_low:.0f}')
         # 2. 繪製停損線
         if self.stop_loss_price:
-            ax_kline.axhline(y=self.stop_loss_price, color=self.COLOR_STOP_LOSS, linestyle='-', linewidth=2, label=f'停損:{self.stop_loss_price:.0f}')
+            ax_kline.axhline(y=self.stop_loss_price, color=self.COLOR_STOP_LOSS, linestyle='-', linewidth=1, label=f'停損:{self.stop_loss_price:.0f}')
+            xlim = ax_kline.get_xlim()
+            right_x = xlim[1] - 5  # 右邊界往內縮一點
+            ax_kline.text(right_x, self.stop_loss_price, '停', fontsize=10, fontweight='bold', color='white',
+                bbox=dict(boxstyle='round,pad=0.3', facecolor='#FF0000', edgecolor='#990000', alpha=0.9))
         # 3. 設定圖表標題（含最新價、漲跌、持倉）
         self._set_chart_title(ax_kline, df)
         # 4. 繪製進出場標記（使用原有的 _draw_trade_markers 方法）
@@ -771,7 +794,6 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         self.plot_macd(ax_macd, df)
         self.logger.debug(f"_plot_all_components: 繪製完成，共 {len(df)} 筆K線")
 
-
     # 外部調用接口 -------------------------------------------------- #
     def set_or_range(self, or_high, or_low):                        # 設定OR區間  (供 T4 調用)
         self.or_range = (or_high, or_low)
@@ -792,7 +814,10 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         if self.df is None: return
         for m in self.trade_markers:
             idx_dt = m['index']
-            idx = self.df.index.get_loc(idx_dt)
+            try:
+                idx = self.df.index.get_loc(idx_dt)
+            except KeyError as e:
+                continue
             price = m['price']
             marker_type = m['type']
             if marker_type == 'buy':

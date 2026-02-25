@@ -21,7 +21,7 @@ class StrategyConstants:                                # 共用常數 （策略
     CLOSE_CONFIRM_TIMEOUT = 15      # 平倉確認超時（秒）
     CLOSE_RETRY_MAX = 3             # 平倉重試次數
     # 策略運行常數
-    HEARTBEAT_INTERVAL = 300        # 心跳日誌間隔（秒）
+    HEARTBEAT_INTERVAL = 300        # 心跳日誌間隔（秒）  300
     WAIT_CHECK_INTERVAL = 0.5       # 等待確認檢查間隔（秒）
     # K線相關
     OR_PERIOD = 30                   # OR 區間K線數量
@@ -88,6 +88,7 @@ class BaseStrategy(ABC):                                # 所有策略必須繼�
         self.stop_type = None
         self.max_profit = None
         self.history_klines = []
+        self.trade_count_today = 0
         # 統計由 T4 重置
     def is_trading_enabled(self):               # 查詢策略是否允許交易
         return self.trading_enabled
@@ -95,7 +96,6 @@ class BaseStrategy(ABC):                                # 所有策略必須繼�
         self.trading_enabled = False
         if reason:
             self.logger.warning(f"🚫 交易已停用: {reason}")
-
 # --------------------------------------------------------------------------#
 class GlobalParams:                                     # 全局统一参数类（T1-T4所有参数集中管理）
     # 全局参数主类：嵌套各阶段子参数类，统一管理+阶段隔离
@@ -203,8 +203,8 @@ class GlobalState:                                      # 全局状态管理类�
         self._emergency_flag = False                     # 平倉確認失敗時啟動，停止所有交易
         # 通信队列
         self._q_kline = queue.Queue(maxsize=500)         # T1→T4:分钟K线
-        self._q_t4_to_t2 = queue.Queue(maxsize=1)        # T4→T2:交易信号
-        self._q_t3_to_t4 = queue.Queue()                 # T3→T4:回報信息
+        self._q_t4_to_t2 = queue.Queue(maxsize=10)       # T4→T2:交易信号
+        self._q_t3_to_t4 = queue.Queue(maxsize=20)       # T3→T4:回報信息
         self.active_order = None                         # 目前正在處理的訂單 {order_id, signal, time} 
         # 持仓相关变量（第二批封装）
         self._g_position = 0                             # 全局持仓（0=空仓，1=多仓，-1=空仓；T2写，T4读）
@@ -497,8 +497,10 @@ class APIInitializer:                                   # API初始化專責類�
         self.global_params = global_params
         self.logger = logger or logging.getLogger('API_INIT')
         self.spfapi = None
+        self.simu   = global_params.simu
         self._init_steps = [
-            ("proc_login", "帳號登入"),
+            ("proc_login",          "帳號登入"),
+            ("get_ccode",           "取得商品代號"),
             ("subscribe_MXFcode",   "訂閱商品代號"),
             ("bind_quote_callback", "綁定行情回調"),
             ("bind_order_callbacks","綁定委託回調"),        ]

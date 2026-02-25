@@ -19,37 +19,35 @@ DISPLAY_CONFIG = {
     "TOP_HIGH":   {"panel":"top", "section":"頂部欄","row":0, "col":3, "label":"最高", "width":100},
     "TOP_LOW":    {"panel":"top", "section":"頂部欄","row":0, "col":4, "label":"最低", "width":100},
     "TOP_OPEN":   {"panel":"top", "section":"頂部欄","row":0, "col":5, "label":"開盤", "width":100},
-    "TOP_REF":    {"panel":"top", "section":"頂部欄", "row":0,"col":6, "label":"昨收", "width":100},
+    "TOP_REF":    {"panel":"top", "section":"頂部欄","row":0, "col":6, "label":"昨收", "width":100},
     "TOP_VOLUME": {"panel":"top", "section":"頂部欄","row":0, "col":7, "label":"總量", "width":120},
     "TOP_POS":    {"panel":"top", "section":"頂部欄","row":0, "col":8, "label":"總量", "width":120},
     # ========== T0:系統狀態 ==========
     "T0_mg1": {"panel":"left", "section":"系統區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
     "T0_mg2": {"panel":"left", "section":"系統區", "row":2, "col":0, "label":"連線", "color":"green", "width":380},
-    
     # ========== T1:行情資料 ==========
     "T1_mg1": {"panel":"left", "section":"行情區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
-    "T1_pri": {"panel":"left", "section":"行情區", "row":2, "col":0, "label":"價格", "color":"red",   "width":187},
-    "T1_tik": {"panel":"left", "section":"行情區", "row":2, "col":1, "label":"筆數", "color":"blue",  "width":187},
-    "T1_1mk": {"panel":"left", "section":"行情區", "row":3, "col":0, "label":"分K", "color": "cyan",  "width":380},
-    
+    "T1_1mk": {"panel":"left", "section":"行情區", "row":2, "col":0, "label":"分K", "color": "cyan",  "width":380},
     # ========== T2:交易執行 ==========
     "T2_mg1": {"panel":"left", "section":"交易區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
     "T2_mg2": {"panel":"left", "section":"交易區", "row":2, "col":0, "label":"接收", "color":"orange","width":380},
-    "T2_mg3": {"panel":"left", "section":"交易區", "row":3, "col":0, "label":"下單", "color":"blue",  "width":380},
-    
     # ========== T3:回報處理 ==========
     "T3_mg1": {"panel":"left", "section":"回報區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
-    "T3_mg2": {"panel":"left", "section":"回報區", "row":2, "col":0, "label":"狀態", "color":"orange","width":380},
     "T3_ord": {"panel":"left", "section":"回報區", "row":3, "col":0, "label":"委託", "color":"blue" , "width":380},
     "T3_trd": {"panel":"left", "section":"回報區", "row":4, "col":0, "label":"成交", "color":"red",   "width":380},
-    
     # ========== T4:策略訊號 ==========
     "T4_mg1": {"panel":"left", "section":"策略區", "row":1, "col":0, "label":"狀態", "color":"green", "width":380},
     "T4_mg2": {"panel":"left", "section":"策略區", "row":2, "col":0, "label":"訊息", "color":"orange","width":380},
-    "T4_mg31": {"panel":"left", "section":"策略區", "row":3, "col":0, "label":"信號", "color":"blue", "width":280},
-    "T4_mg32": {"panel":"left", "section":"策略區", "row":3, "col":1, "label":"信號", "color":"blue", "width":100},
-    "T4_mg41": {"panel":"left", "section":"策略區", "row":4, "col":0, "label":"止損", "color":"blue", "width":280},
-    "T4_mg42": {"panel":"left", "section":"策略區", "row":4, "col":1, "label":"止損", "color":"blue", "width":100},
+    "T4_mg31":{"panel":"left", "section":"策略區", "row":3, "col":0, "label":"信號", "color":"blue", "width":280},
+    "T4_mg32":{"panel":"left", "section":"策略區", "row":3, "col":1, "label":"信號", "color":"blue", "width":100},
+    # ========== R5:交易記錄 ==========
+    "R5_mg1": {"panel":"left", "section":"記錄區", "row":1, "col":0, "label":"001", "color":"blue", "width":380},
+    "R5_mg2": {"panel":"left", "section":"記錄區", "row":2, "col":0, "label":"002", "color":"blue", "width":380},
+    "R5_mg3": {"panel":"left", "section":"記錄區", "row":3, "col":0, "label":"003", "color":"blue", "width":380},
+    "R5_mg4": {"panel":"left", "section":"記錄區", "row":4, "col":0, "label":"004", "color":"blue", "width":380},
+    # ========== X6:損益盈虧 ==========
+    "X6_mg1": {"panel":"left", "section":"損益區", "row":1, "col":0, "label":"損益", "color":"green", "width":380, "height_multiplier": 4},
+
 }
 
 # 分區標題對映
@@ -59,6 +57,8 @@ SECTION_TITLES = {
     "交易區": "T2 交易執行",
     "回報區": "T3 回報處理",
     "策略區": "T4 ORB策略",
+    "記錄區": "R5 交易記錄",
+    "損益區": "X6 損益盈虧",
 }
 
 # 顏色對映表

@@ -118,15 +118,15 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
                 utils.output_msg_log("❌ 無持倉，跳過平倉", logger, logging.WARNING)
                 return False
         # 執行下單
-        field = "T2_mg2" if signal.get("action", "close") == "close" else "T2_mg3"
+        color = "orange" if signal.get("action", "close") == "close" else "blue"
         msg0 = f"⚠️ 下單中...|{mmm} "
         utils.output_msg_log(msg0, logger)
-        utils.global_state.update_specific_field(field, msg0)
+        utils.global_state.update_specific_field("T2_mg2", msg0,{"color": color})
         success = execute_order(action, price, signal)              # 下單
         if not success :
             msg0 = f"❌ 下單失敗:{mmm}"
             utils.output_msg_log(msg0, logger,logging.ERROR)
-            utils.global_state.update_specific_field(field, msg0) 
+            utils.global_state.update_specific_field("T2_mg2", msg0, {"color": "red"}) 
             raise utils.OrderExecutionError(msg0)
         action_display = {
             "open_long": f"開多@{price:.0f}",
@@ -135,10 +135,10 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
         }.get(action, action)
         msg0 = f"📨 下單成功: {mmm}"
         utils.output_msg_log(msg0, logger)
-        utils.global_state.update_specific_field(field, msg0)   
+        utils.global_state.update_specific_field("T2_mg2", msg0)   
         return success
     # 主循環 -----------------------------------------------------------#
-    msg0 = f"✅ T2啟動中({utils.get_tstr(global_params)})等待T4交易信號...|合約:{CONTRACT_CODE} 手數:{TRADE_HAND}"                  
+    msg0 = f"✅ T2啟動中({utils.get_tstr(global_params)})等待T4交易信號..."                  
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T2_mg1", msg0)
     last_heartbeat = time.time()                    # 心跳日志计数器（每5分钟记录一次）
@@ -160,7 +160,7 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
                 signal = utils.global_state.q_t4_to_t2.get(block=True, timeout=1)   # 等待信號（阻塞 1 秒）
                 utils.global_state.q_t4_to_t2.task_done()
             except queue.Empty:
-                time.sleep(0.5)
+                time.sleep(0.1)
                 continue
             action = signal.get("action")
             reason = signal.get("reason", "")
@@ -168,23 +168,23 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
             mmm = f"|{action} |@{price:.0f} |{reason} |{utils.get_tstr(global_params)} "
             msg0 = f"📨 T2收到信號 {mmm} "
             utils.output_msg_log(msg0, logger)
-            utils.global_state.update_specific_field("T2_mg1", msg0)
+            utils.global_state.update_specific_field("T2_mg2", msg0)
             # 處理信號
             process_signal(signal,mmm)  
         except utils.SignalError as e:                  # 信號格式錯誤
             msg0 = f"⚠️ 信號錯誤: {e}"
             utils.output_msg_log(msg0, logger, logging.WARNING)
-            utils.global_state.update_specific_field("T2_mg1", msg0, {"color": "orange"})
+            utils.global_state.update_specific_field("T2_mg2", msg0, {"color": "orange"})
         except utils.OrderExecutionError as e:          # 下單執行錯誤
             msg0 = f"❌ 下單錯誤: {e}"
             utils.output_msg_log(msg0, logger, logging.ERROR)
-            utils.global_state.update_specific_field("T2_mg1", msg0, {"color": "red"})
+            utils.global_state.update_specific_field("T2_mg2", msg0, {"color": "red"})
         except Exception as e:
             msg0 = f"❌ T2 異常: {e}"
             utils.output_msg_log(msg0, logger, logging.ERROR)
-            utils.global_state.update_specific_field("T2_mg1", msg0)
+            utils.global_state.update_specific_field("T2_mg2", msg0)
             time.sleep(3)
     # 結束
-    msg1 = f"🛑 T2線程結束({utils.get_tstr(global_params)}) | {msg0}"
+    msg1 = f"📌 T2線程結束({utils.get_tstr(global_params)}) | {msg0}"
     utils.output_msg_log(msg1, logger)
     utils.global_state.update_specific_field("T2_mg1", msg1, {"color": "gray"})

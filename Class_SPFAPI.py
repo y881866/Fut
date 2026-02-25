@@ -13,13 +13,28 @@ import sys
 import json
 import queue
 from typing import Literal
-import shioaji as sj
 import pandas as pd 
 import numpy  as np  
-from contextlib import redirect_stdout, redirect_stderr                      
+from contextlib import redirect_stdout, redirect_stderr   
+import shioaji as sj                   
 import Class_utils as utils
 logging.getLogger('filelock').setLevel(logging.WARNING)
 logging.getLogger("shioaji").setLevel(logging.ERROR)
+def silence_shioaji():
+    """徹底靜音 shioaji"""
+    import logging
+    logger = logging.getLogger("shioaji")
+    logger.setLevel(logging.CRITICAL + 100)
+    logger.handlers.clear()
+    logger.propagate = False
+    logger.addFilter(lambda record: False)
+    # 也處理可能的子 logger
+    for name in logging.root.manager.loggerDict:
+        if name.startswith("shioaji"):
+            logging.getLogger(name).disabled = True
+
+silence_shioaji()
+
 # --------------------------------------------------------------------------#
 class SPFAPI:
     def __init__(self,global_params):
@@ -28,17 +43,18 @@ class SPFAPI:
         self.t_que = queue.Queue()                                          # 即時行情佇列
         self.order_que = queue.Queue()                                      # 委託單 佇列
         self.trade_que = queue.Queue()                                      # 成交單 佇列
+        self.global_params = global_params
         self.simu=global_params.simu                                        # 模擬盤參數
-        self.contract=None
+        self.contract = None
         self.api = sj.Shioaji(simulation=self.simu)                         # 建立 api 連線 (True 模擬環境 / False 正式環境)
     # 登入(帳號/密碼/憑證/密鑰--------------------------------------------------#
     def proc_login(self):                               # 登入作業  讀取配置數據文件/(CA),(密鑰)   
         CONF_FN = 'confut_001.json'
-        path0 = os.path.dirname(os.path.abspath(__file__))                          # 程式所在當前目錄
-        config_path = os.path.join(path0, CONF_FN)                                  # 全路徑與檔名
+        path0 = os.path.dirname(os.path.abspath(__file__))                   # 程式所在當前目錄
+        config_path = os.path.join(path0, CONF_FN)                           # 全路徑與檔名
         #msg0 = '❌ API 帳號登入作業 失敗. '
         try:
-            with open(config_path, "r", encoding="utf-8") as f:                     # 讀取CONFIG檔案 
+            with open(config_path, "r", encoding="utf-8") as f:              # 讀取CONFIG檔案 
                 cnf=json.load(f)
                 # 1. 读取密钥（模拟盘仅需api_key + secret_key）
                 api_key      = cnf.get("api_key",    "")
@@ -86,37 +102,39 @@ class SPFAPI:
         self.api.logout()                 # 登出
         utils.output_msg_log(f"✅ 登出作業 成功",self.logger,logging.INFO)  
     # (即時行情) 取得小台指近月商品代號/訂閱商品代號/綁定回調函數 ---------------------#
-    def subscribe_MXFcode(self):                        # 訂閱(取得)小台指近月商品代號                           
-        today_str = datetime.date.today().strftime('%Y/%m/%d')
-        valid_contracts = [
-            x for x in self.api.Contracts.Futures.MXF
-            if (x.code[-2:] not in ["R1", "R2"]) and (x.delivery_date > today_str) ]
+    def get_ccode(self):                                # 取得商品代號
         try:
-            contract = min(valid_contracts, key=lambda x: x.delivery_date)  # 小台指近月  
-            self.code=contract.symbol  # 商品代號(小台指近月)
+            # 模擬盤-歷史數據 
+            if self.simu and self.global_params.simu_date:  # 模擬盤-歷史數據
+                today_str = self.global_params.simu_date.strftime('%Y-%m-%d')
+                contract  = self.api.Contracts.Futures.MXF.MXFR1
+            else:   # 實盤
+                today_str = datetime.date.today().strftime('%Y/%m/%d')
+                valid_contracts = [ x for x in self.api.Contracts.Futures.MXF  
+                                    if (x.code[-2:] not in ["R1", "R2"]) and (x.delivery_date > today_str) ]
+                contract = min(valid_contracts, key=lambda x: x.delivery_date)  # 小台指近月 
             self.contract = contract
+            self.code=contract.symbol                   # 商品代號(小台指近月)
             utils.global_state.symbol = self.code 
-            with open(os.devnull, 'w') as d, redirect_stdout(d), redirect_stderr(d):
-                self.api.quote.subscribe(self.api.Contracts.Futures.MXF[self.code],quote_type = sj.constant.QuoteType.Tick,version = sj.constant.QuoteVersion.v1,)  # 訂閱商品代號 
-                time.sleep(3)
-            # ✅ 直接在這裡取得參考價！
-            try:
-                if self.contract is not None:
-                    ref_price = self.contract.reference
-                    if ref_price > 0:
-                        utils.global_state.g_prev_refence = ref_price
-                        self.logger.info(f"✅ 取得參考價: {ref_price}")
-                    else:
-                        self.logger.warning(f"⚠️ 參考價異常: {ref_price}")
-                else:
-                    self.logger.warning("⚠️ contract 為 None，無法取得參考價")
-            except Exception as e:
-                self.logger.error(f"❌ 取得參考價失敗: {e}")            
-            return f"✅ 取得+訂閱 商品代號 成功. {self.code} "
+            pri_reference=self.get_prev_reference()     # 在此取得 參考價/昨收價
+            utils.output_msg_log(f"✅ 取得 參考價/昨收價 {pri_reference}", self.logger, logging.INFO)
+            return(f"✅ 取得 商品代號 成功. {self.code}")
         except utils.TradingSystemError:
             raise
         except Exception as e:
-            raise utils.APIInitializationError(f"取得小台指近月商品代號失敗: {str(e)}")
+            raise utils.APIInitializationError(f"取得小台指商品代號失敗: {str(e)}")
+    def subscribe_MXFcode(self):                        # 訂閱小台指近月商品代號 
+        try:
+            if self.simu  : return("✅ 模擬盤 不需要訂閱商品檔")
+            if self.contract is None : return("✅ 沒有合約 不需要訂閱商品檔")
+            with open(os.devnull, 'w') as d, redirect_stdout(d), redirect_stderr(d):
+                self.api.quote.subscribe(self.api.Contracts.Futures.MXF[self.code],quote_type = sj.constant.QuoteType.Tick,version = sj.constant.QuoteVersion.v1,)  # 訂閱商品代號 
+                time.sleep(3)      
+            return f"✅ 訂閱 商品檔 成功. {self.code} "
+        except utils.TradingSystemError:
+            raise
+        except Exception as e:
+            raise utils.APIInitializationError(f"❌ 訂閱商品檔 失敗: {str(e)}")
     def unsubscribe_MXFcode(self):                      # 取消訂閱小台指近月商品代號 
         with open(os.devnull, 'w') as d, redirect_stdout(d), redirect_stderr(d):
             self.api.quote.unsubscribe(self.api.Contracts.Futures.MXF[self.code])
@@ -125,7 +143,8 @@ class SPFAPI:
         msg0=f"✅ 取消訂閱商品代號 成功. {self.code} "
         utils.output_msg_log(msg0, self.logger, logging.INFO) 
         return msg0
-    def bind_quote_callback(self):                      # 綁定回調函數 (即時行情)                                                                        
+    def bind_quote_callback(self):                      # 綁定回調函數 (即時行情) 
+        if self.simu: return "⏭️ 模擬盤模式，無需綁定行情回調"                                                                       
         def quote_callback(exchange:sj.Exchange, tick:sj.TickFOPv1):    # 回調函數 (即時行情) 
             if self.simu: return
             if (tick.simtrade == 1): return  # 試搓           
@@ -411,16 +430,23 @@ class SPFAPI:
         except Exception as e:
             utils.output_msg_log(f"❌ 取得{s_str}~{e_str} 分K數據失敗: {str(e)}", self.logger, logging.ERROR)
             return pd.DataFrame()
-    def get_y_close(self, d_str):                       # 取得上一日收盤價  
-        day0= datetime.datetime.strptime(d_str, '%Y-%m-%d') 
-        s_str = (day0 - datetime.timedelta(days=15)).strftime('%Y-%m-%d')
-        e_str = (day0 - datetime.timedelta(days=1) ).strftime('%Y-%m-%d')
+    def get_y_close(self):                              # 模擬盤用 取得上一日收盤價   
+        dt = self.global_params.simu_date
+        s_str = (dt- datetime.timedelta(days=6)).strftime('%Y-%m-%d')
+        e_str = (dt - datetime.timedelta(days=1)).strftime('%Y-%m-%d')
         df = self.get_1mk(s_str, e_str)
         date0 = df['dt'].iloc[-1].strftime('%Y-%m-%d')
         y_close = df['c'].iloc[-1]
         utils.output_msg_log(f"✅ 成功取得{date0} 收盤價={y_close}", self.logger, logging.INFO)  
         return(y_close)
-    def get_prev_reference(self):                       # 取得參考價 (上一日結算價) 
-        return utils.global_state.g_prev_refence
+    def get_prev_reference(self):                       # 取得參考價 (上一日結算價)
+        if utils.global_state.g_prev_refence > 0 :
+            return utils.global_state.g_prev_refence
+        if self.contract is not None and  self.code != 'MXFR1':
+            utils.global_state.g_prev_refence = self.contract.reference
+            return self.contract.reference
+        y_close=self.get_y_close()
+        utils.global_state.g_prev_refence = y_close
+        return y_close
 
 #===========================================================================#

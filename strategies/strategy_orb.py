@@ -93,12 +93,12 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         elif current_pos != 0 and self.entry_price is not None:
             return self._manage_position(kline, current_pos, current_idx)
         return None
-    def on_confirm_success(self, signal):
-        """確認成功後的回呼 - 更新策略狀態"""
+    def on_confirm_success(self, signal):           # 確認成功後的回呼 - 更新策略狀態
         if signal['action'] in ['open_long', 'open_short']:
             self.entry_price = signal['price']
             self.trailing_stop = signal.get('stop')
             self.stop_type = 'fixed_stop'
+            self.trade_count_today += 1  # ✅ 開倉成功才計數
             # entry_bar_index 需要在呼叫時傳入，或在 signal 中加入
         elif signal['action'] == 'close':
             self._clear_entry_state()

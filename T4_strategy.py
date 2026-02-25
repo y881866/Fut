@@ -159,7 +159,7 @@ class T4Engine:                 # T4 策略執行引擎
         utils.global_state.update_specific_field("T0_mg2", "🚫 交易已停止，等待人工處理", {"color": "red"})
         with open("emergency.log", "a") as f:
             f.write(f"{datetime.datetime.now()}: {reason}\n")
-    def _handle_signal(self, signal, current_idx):                                      # 處理信號（原 _handle_signal 函數）
+    def _handle_signal(self, signal, current_idx, kline_time):                          # 處理信號
         logger = self.strategy.logger
         expected_pos = 1 if signal['action'] == 'open_long' else (-1 if signal['action'] == 'open_short' else 0) 
         # 1. 立即顯示信號
@@ -169,7 +169,7 @@ class T4Engine:                 # T4 策略執行引擎
             utils.global_state.update_specific_field("T4_mg31", msg, {"color": "blue"})
         elif signal['action'] == 'close':
             msg = f"📶 信號:{signal['reason']}|出場:{signal['price']}"
-            utils.global_state.update_specific_field("T4_mg41", msg, {"color": "blue"})
+            utils.global_state.update_specific_field("T4_mg31", msg, {"color": "blue"})
         # 2. 發送給 T2
         try:
             utils.global_state.q_t4_to_t2.put(signal, block=False)
@@ -181,7 +181,7 @@ class T4Engine:                 # T4 策略執行引擎
         timeout = getattr(self.global_params, 'order_timeout', 10)
         success, reason, data = self._wait_for_order_result(expected_pos, timeout)
         # 4. 根據結果處理
-        bar_dt = datetime.datetime.fromtimestamp(signal['timestamp'] / 1000)
+        #bar_dt = datetime.datetime.fromtimestamp(signal['timestamp'] / 1000)
         if success:
             # ✅ 成交！呼叫策略回呼
             if 'bar_index' not in signal and current_idx is not None:
@@ -193,20 +193,22 @@ class T4Engine:                 # T4 策略執行引擎
             # 更新 GUI
             if signal['action'] in ['open_long', 'open_short']:
                 pos_str = "多單" if signal['action'] == 'open_long' else "空單"
-                msg = f"✅ 已建倉|{pos_str}@{signal['price']}"
+                #msg = f"✅ 已建倉|{pos_str}@{signal['price']}"
+                msg = f"✅建倉|{pos_str}"
                 utils.global_state.update_specific_field("T4_mg32", msg, {"color": "blue"})
                 bs = 'buy' if signal['action'] == 'open_long' else 'sell'
-                self.gui.add_trade_marker(bar_index=bar_dt, price=signal['price'], marker_type=bs)
+                self.gui.add_trade_marker(bar_index=kline_time, price=signal['price'], marker_type=bs)
                 
                 if data and data.get('data'):
                     actual_price = data['data'].get('pri', signal['price'])
                     logger.info(f"實際成交價: {actual_price}")
                 return signal['action']  # 更新 last_open_action
             elif signal['action'] == 'close':
-                msg = f"✅ 已平倉|空倉@{signal['price']}"
-                utils.global_state.update_specific_field("T4_mg42", msg, {"color": "blue"})
+                #msg = f"✅ 已平倉|空倉@{signal['price']}"
+                msg = f"✅平倉|空倉"
+                utils.global_state.update_specific_field("T4_mg32", msg, {"color": "blue"})
                 bs = 'sell' if self.last_open_action == 'open_long' else 'buy'
-                self.gui.add_trade_marker(bar_index=bar_dt, price=signal['price'], marker_type=bs)
+                self.gui.add_trade_marker(bar_index=kline_time, price=signal['price'], marker_type=bs)
                 return self.last_open_action
         else:
             # ❌ 未成交或異常
@@ -216,7 +218,7 @@ class T4Engine:                 # T4 策略執行引擎
                 if signal['action'] in ['open_long', 'open_short']:
                     utils.global_state.update_specific_field("T4_mg32", f"❌ 未成交@{signal['price']}", {"color": "gray"})
                 else:
-                    utils.global_state.update_specific_field("T4_mg42", f"❌ 平倉未成交@{signal['price']}", {"color": "gray"})
+                    utils.global_state.update_specific_field("T4_mg32", f"❌ 平倉未成交@{signal['price']}", {"color": "gray"})
             elif reason == '無回報異常':
                 error_msg = f"🚨 異常/下單無回報 | {signal['action']}@{signal['price']}"
                 utils.global_state.update_specific_field("T4_mg1", error_msg)
@@ -252,7 +254,7 @@ class T4Engine:                 # T4 策略執行引擎
         strategy_name = getattr(self.strategy, 'name', 'Unknown')
         or_start = getattr(self.strategy, 'or_start', 'N/A')
         or_end = getattr(self.strategy, 'or_end', 'N/A')
-        utils.global_state.update_specific_field("T4_mg1", f"✅ T4啟動 | 策略:{strategy_name} OR:{or_start}~{or_end}" )
+        utils.global_state.update_specific_field("T4_mg1", f"✅ T4啟動中...|策略:{strategy_name} OR:{or_start}~{or_end}" )
         msg0=''
         self.last_open_action = None
         self.last_heartbeat = time.time()
@@ -276,7 +278,7 @@ class T4Engine:                 # T4 策略執行引擎
                 break
             # 心跳
             if time.time() - self.last_heartbeat >= Const.HEARTBEAT_INTERVAL:
-                msg0 = f"💓 T4運行中 | 策略:{self.strategy.name}"
+                msg0 = f"💓 T4運行中 |策略:{strategy_name} OR:{or_start}~{or_end}"
                 self.logger.info(msg0)
                 utils.global_state.update_specific_field("T4_mg1", msg0)
                 self.last_heartbeat = time.time()
@@ -298,8 +300,9 @@ class T4Engine:                 # T4 策略執行引擎
                 signal = self.strategy.on_kline(kline, current_pos)
                 # 處理信號
                 if signal:
-                    self.last_open_action = self._handle_signal(signal, current_idx)
-                    self.gui.set_stop_loss(signal['stop'])
+                    self.last_open_action = self._handle_signal(signal, current_idx, kline['Time']) 
+                    if 'stop' in signal:
+                        self.gui.set_stop_loss(signal['stop'])
                     # 記錄淨值（供回測）
                     self.equity_curve.append({
                         'timestamp': kline['Time'],
@@ -314,7 +317,7 @@ class T4Engine:                 # T4 策略執行引擎
                 time.sleep(3)
         # 結束處理
         self._show_summary()
-        msg1 = f"🛑 T4線程結束({utils.get_tstr(self.global_params)} | {msg0})"
+        msg1 = f"📌 T4線程結束({utils.get_tstr(self.global_params)} | {msg0})"
         utils.output_msg_log(msg1, self.logger, logging.INFO)
         utils.global_state.update_specific_field("T4_mg1", msg1, {"color": "gray"})
 

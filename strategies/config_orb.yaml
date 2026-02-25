@@ -28,6 +28,7 @@ strategy:
   force_exit:  '13:00'       # 強制平倉時間
   
   # 停損設定
+
   fixed_stop: 45             # 固定停損/點  (45最佳)  
   ma_activation_bars: 15     # MA 停損啟動 K 棒數 (15最佳)
   
@@ -64,7 +65,7 @@ strategy:
   or_range_atr_max: 15.0             # OR 範圍最大值（基於實測 OR/ATR 比例，40/5≈8, 120/5≈24）
   
   # 交易限制
-  max_trades_per_day: 1      # 單日最大交易次數
+  max_trades_per_day: 2      # 單日最大交易次數
 
   # ========== 交易設定 ==========       
 trading:
