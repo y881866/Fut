@@ -46,7 +46,7 @@ DISPLAY_CONFIG = {
     "R5_mg3": {"panel":"left", "section":"記錄區", "row":3, "col":0, "label":"003", "color":"blue", "width":380},
     "R5_mg4": {"panel":"left", "section":"記錄區", "row":4, "col":0, "label":"004", "color":"blue", "width":380},
     # ========== X6:損益盈虧 ==========
-    "X6_mg1": {"panel":"left", "section":"損益區", "row":1, "col":0, "label":"損益", "color":"green", "width":380, "height_multiplier": 4},
+    "X6_mg1": {"panel":"left", "section":"損益區", "row":1, "col":0, "label":"損益", "color":"red", "width":380, "height_multiplier": 6},
 
 }
 

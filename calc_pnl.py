@@ -70,9 +70,9 @@ class PnLCalculator:                                                # 損益計�
         tax = 0.0
         if include_cost:
             # 平倉才計算交易成本（開倉通常不計成本，或可視需要調整）
-            if 'close' in action:
-                commission = TradingCostConfig.get_brokerage(quantity)
-                tax = TradingCostConfig.get_tax(price, quantity)
+            #if 'close' in action:
+            commission = TradingCostConfig.get_brokerage(quantity)
+            tax = TradingCostConfig.get_tax(price, quantity)
         trade = Trade(
             trade_id=f"T{len(self.trades)+1:04d}",
             action=action,
@@ -160,10 +160,10 @@ class PnLCalculator:                                                # 損益計�
             'total_tax': round(total_tax, 0),
             'total_cost': round(total_cost, 0),
             'net_pnl_money': round(net_pnl_money, 0),
-            'cost_per_trade': round(total_cost / max(len(self.trades), 1), 0)
+            'cost_per_trade': round(total_cost / max(len(self.trades), 1), 0),
+            'trade_count': len(self.trades) 
         })
-        return result
-    
+        return result    
     def get_summary(self) -> str:                                   # 取得交易總結文字
         result = self.calculate_net_pnl()
         lines = []

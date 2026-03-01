@@ -55,6 +55,7 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
             'bs'     : bs,
             'pri'    : price,
             'qty'    : TRADE_HAND,
+            'ts'     : utils.global_state.g_latest_tick_dt0.timestamp()
             }
 
         spfapi.trade_que.put(fake_trade)
@@ -151,7 +152,7 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
             break
         # 心跳
         if time.time() - last_heartbeat >= Const.HEARTBEAT_INTERVAL:
-            msg0 = f"💓 T2運行中({utils.get_tstr(global_params)})等待T4交易信號..."
+            msg0 = f"💓 T2運行中({utils.get_tstr(global_params)})... | 等待T4交易信號..."
             logger.info(msg0)
             utils.global_state.update_specific_field("T2_mg1", msg0)
             last_heartbeat = time.time()

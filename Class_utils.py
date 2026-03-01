@@ -134,7 +134,7 @@ class GlobalParams:                                     # 全局统一参数类�
         def __init__(self):
             self.order_timeout      = 5   # 订单超时时间（秒）
             self.max_order_retries  = 2   # 订单重试次数
-            self.slippage_tolerance = 1.5 # 允许滑点（小台指1.5点）
+            self.slippage_tolerance = 1   # 允许滑点（小台指1点）
             self.min_trade_volume   = 1   # 最小交易数量（1手）
     class T4Params:  # 嵌套子类：T4阶段参数（策略核心）
         def __init__(self):
@@ -632,7 +632,10 @@ def timestamp_to_datetime_str(ts_millis):                           # 将毫秒�
     dt = datetime.datetime.fromtimestamp(ts_millis / 1000.0)
     ms = ts_millis % 1000
     return dt.strftime(f"%Y%m%d-%H:%M:%S.{ms:03d}")
-def load_data_from_db(s_date, e_date):                              # 從SQLite數據庫載入原始數據
+def load_data_from_db(s_date:str, e_date:str):                              # 從SQLite數據庫載入原始數據
+    # Args:     s_date (str): 開始日期，格式 'YYYY-MM-DD'
+    #           e_date (str): 結束日期，格式 'YYYY-MM-DD'
+    # Returns:  pd.DataFrame: 包含 dt0, Open, High, Low, Close, Volume 
     db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'fut01.db')
     table_name = 'MXF01K'    
     try:

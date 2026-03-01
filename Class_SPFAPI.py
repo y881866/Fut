@@ -20,20 +20,6 @@ import shioaji as sj
 import Class_utils as utils
 logging.getLogger('filelock').setLevel(logging.WARNING)
 logging.getLogger("shioaji").setLevel(logging.ERROR)
-def silence_shioaji():
-    """徹底靜音 shioaji"""
-    import logging
-    logger = logging.getLogger("shioaji")
-    logger.setLevel(logging.CRITICAL + 100)
-    logger.handlers.clear()
-    logger.propagate = False
-    logger.addFilter(lambda record: False)
-    # 也處理可能的子 logger
-    for name in logging.root.manager.loggerDict:
-        if name.startswith("shioaji"):
-            logging.getLogger(name).disabled = True
-
-silence_shioaji()
 
 # --------------------------------------------------------------------------#
 class SPFAPI:
@@ -208,7 +194,7 @@ class SPFAPI:
             utils.output_msg_log(f'❌ 下單(失敗): {self.code}, {bs}, {pri}, {qty} {str(e)}', self.logger, logging.ERROR)
             return None
     # 刪單--------------------------------------------------------------------#
-    def proc_cancel_order(self, id: str):                                   
+    def proc_cancel_order(self, id: str):                                  
         try:
             trades = self.proc_update_status()
             trade = next((t for t in trades if t.order.id == id), None)
@@ -326,7 +312,8 @@ class SPFAPI:
                             "code": msg.get('code'),                # 商品代號      'MXF202603'
                             "bs"  : msg.get('action'),              # 交易方向      'Buy' 
                             "pri" : msg.get('price'),               # 成交價格      23888 
-                            "qty" : msg.get('quantity'),            # 成交數量      1  
+                            "qty" : msg.get('quantity'),            # 成交數量      1 
+                            'ts'  : msg.get('ts'),                  # 時間戳        1673577256.354           
                     }                
                     self.trade_que.put_nowait(trd)
                 # 委託回報/委託單格式:

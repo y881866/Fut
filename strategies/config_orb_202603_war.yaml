@@ -1,0 +1,87 @@
+# ORB Strategy Configuration - 2026年3月戰時調整版
+# 因應美伊衝突，波動率放大，調整OR範圍
+
+# ========== 數據設定 ==========
+data:
+  db_path: '/home/yar/Python/Fut/data/fut01.db'
+  table_name: 'MXF01K'
+  start_date: '2026-03-01'
+  end_date: '2026-03-31'
+
+# ========== 策略載入 ==========
+strategy_loader:
+  name: 'ORBStrategy'
+  module: 'strategies.strategy_orb'
+  class: 'ORBStrategy'
+
+# ========== 策略參數 ==========
+strategy:
+  # ----- 開盤區間設定 (30分鐘) -----
+  or_start: '09:00'
+  or_end: '09:30'
+  or_period: 30
+  # 🔥 戰時調整：放寬OR範圍
+  or_min_range: 82        # 原87 → 調降，避免錯過戰事引發的大波動
+  or_max_range: 255       # 原231 → 調升，給極端行情留空間
+  
+  # ----- 第一階段：緩衝區 (保持優化值) -----
+  buffer_ratio: 0.065
+  buffer_min: 5
+  buffer_max: 30
+  
+  # ----- 交易時段 -----
+  trade_start: '09:31'
+  trade_end: '12:00'
+  force_exit: '13:00'
+  
+  # ----- 第二階段：動態停損 (保持優化值) -----
+  stop_ratio: 0.27
+  stop_min: 30
+  stop_max: 80
+  
+  # ----- 第三階段：動態觀察期 (保持優化值) -----
+  ma_activation_base: 10
+  ma_activation_min: 5
+  ma_activation_max: 15
+  
+  # ----- 第四階段：浮盈感知 (保持優化值) -----
+  profit_stage:
+    stage1_threshold_mult: -1.0
+    stage2_threshold_mult: 0.8
+    stage3_threshold_mult: 1.5
+    ma_base_divisor: 12
+    ma_min: 5
+    ma_max: 15
+    stage1_offset_mult: -0.1
+    stage2_offset_mult: -0.45
+    stage3_offset_mult: -0.6
+    stage4_offset_mult: -1.35
+
+  # ----- 交易限制 -----
+  max_trades_per_day: 2
+  # 🔥 戰時風控：降低單日交易次數
+  position_size_factor: 0.7  # 倉位減至7成
+
+# ========== 交易成本 ==========
+costs:
+  commission: 16
+  tax_rate: 0.00002
+  slippage: 1
+
+# ========== 合約規格 ==========
+contract:
+  name: 'MXF'
+  multiplier: 50
+  margin: 44500
+  tick_size: 1
+
+# ========== 回測設定 ==========
+backtest:
+  initial_cash: 1000000
+
+# ========== 註解 ==========
+notes: |
+  2026年3月戰時調整版
+  調整原因：美伊衝突，伊朗最高領袖身亡，荷莫茲海峽關閉
+  預期影響：波動率放大，單日波動可能超過300點
+  風險提示：高度不確定性，建議降低倉位

@@ -1,12 +1,29 @@
 
+✅ 虛擬環境    source /home/yar/Python/Fut/.venv/bin/activate
+
+✅ 每天結束工作時：
+
+cd /home/yar/Python/Fut
+git add -A
+git commit -m "$(date +%Y-%m-%d) 工作備份"
+# 插入U盤 
+rsync -av --delete \
+  --exclude='__pycache__' \
+  --exclude='*.pyc' \
+  --exclude='.venv' \
+  --exclude='venv' \
+  --exclude='logs' \
+  --exclude='.git' \
+  --exclude='.vscode' \
+  --exclude='*.log' \
+  --exclude='*.tmp' \
+  /home/yar/Python/Fut/ \
+  /media/yar/yar_USB/Fut_Backup_$(date +%Y%m%d)/
 
 
-✅ 虛擬環境
-source /home/yar/Python/Fut/.venv/bin/activate
-faketime '2025-12-31 08:40:00' python T0_main.py
 #-----------------------------------------------------------------------------
 ✅ 最終確認
-bashcd /home/yar/Python/Fut
+bash  cd /home/yar/Python/Fut
 
 # 確認 Git 倉庫正常
 git status
@@ -28,32 +45,12 @@ cd /home/yar/Python/Fut
 git add -A
 git commit -m "$(date +%Y-%m-%d) 工作備份"
 每週備份到 USB：
-cp -r /home/yar/Python/Fut /media/yar/yar_USB/Fut_Backup_$(date +%Y%m%d)
-
-rsync -av --delete \
-  --exclude='__pycache__' \
-  --exclude='*.pyc' \
-  --exclude='.venv' \
-  --exclude='venv' \
-  --exclude='logs' \
-  --exclude='.git' \
-  --exclude='.vscode' \
-  --exclude='*.log' \
-  --exclude='*.tmp' \
-  /home/yar/Python/Fut/ \
-  /media/yar/yar_USB/Fut_Backup_$(date +%Y%m%d)/
-
+# cp -r /home/yar/Python/Fut /media/yar/yar_USB/Fut_Backup_$(date +%Y%m%d)
 
 
 ### 永遠記住：
 ❌ **永遠不要執行 `git clean -fdx`**（除非你 100% 知道後果）  
 ✅ **有疑問的命令先搜尋或詢問**  
 ✅ **定期提交 Git 是最好的保險**  
-
----
-
-
-
-
 
 #-----------------------------------------------------------------------

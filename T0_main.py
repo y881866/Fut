@@ -120,8 +120,8 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
 # ---------------------------------------------------------------------------------------------------------#
 def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程控制
     # 1. 設定參數
-    d_str = '2025-12-30'
-    simu = True    # 模擬盤
+    d_str = '2026-02-25'
+    simu = True  # 模擬盤
     logger = setup_logging() 
     # 2. 初始化 GlobalParams（主程式唯一負責）
     global_params = _init_global_params(simu, d_str,logger)

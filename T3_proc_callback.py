@@ -30,10 +30,14 @@ import queue
 import datetime
 import logging
 import Class_utils as utils
-from Class_utils import StrategyConstants as Const
+from   Class_utils import StrategyConstants as Const
+import calc_pnl
 def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成交回报 
     logger = logging.getLogger('T3_PROC')
+    # 建立計算器
+    calculator = calc_pnl.PnLCalculator()       # 實例
     t0 = global_params.t0
+    cnt = 0                                     # 交易次數
     op_type_map  = {"New":'新單', "Cancel":'刪單', "UpdatePrice":'改價', "UpdateQty":'改量' }  
     # 輔助函數 ---------------------------------------------------------#
     def get_position():                         # 取得持倉狀況
@@ -75,13 +79,22 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
                 utils.global_state.update_specific_field("T3_mg1", msg0)
                 last_heartbeat = time.time()
             # 處理成交回報
-            try:
+            try: 
                 trd = spfapi.trade_que.get(block=False)     # 取得 成交單內容
+                cnt +=1
                 current_pos = get_position()                # 取得當前持倉狀況
-                action_map = {  (0, "Buy"):  (1, "多單新倉"), (0,  "Sell"): (-1, "空單新倉"),
-                                (1, "Sell"): (0, "多單平倉"), (-1, "Buy"):  (0,  "空單平倉") }
-                new_pos, reason = action_map[(current_pos, trd['bs'])]                
-                msg0 = f"✅【成交】{reason}|{trd['bs']} @:{trd['pri']} V:{trd['qty']}|{trd['t_id']}/{trd['o_no']}"
+                action_map = {  (0, "Buy"):  (1, "多單新倉", "open_long"),  (0, "Sell"): (-1, "空單新倉","open_short"),
+                                (1, "Sell"): (0, "多單平倉", "close_long"), (-1, "Buy"):  (0, "空單平倉","close_short") }
+                new_pos, reason,direct = action_map[(current_pos, trd['bs'])] 
+                pri0 = trd['pri']
+                qty0 = trd['qty']
+                dt0  = datetime.datetime.fromtimestamp(trd['ts'])
+                msg0 = f"✅【成交】{reason}|{trd['bs']} @:{pri0} V:{qty0}|{trd['t_id']}/{trd['o_no']}"
+                msg1 = f"{dt0.strftime('%Y-%m-%d %H:%M:%S')} {reason} {trd['bs']:4s} @{pri0} *{qty0} "
+                calculator.add_trade_simple(direct, pri0, qty0) 
+                cnt_map ={1: 'R5_mg1',2: 'R5_mg2',3: 'R5_mg3',4: 'R5_mg4'}
+                field = cnt_map[cnt]  
+                utils.global_state.update_specific_field(field, msg1)
                 utils.output_msg_log(trd, logger)
                 msg_trd = msg0 if msg_trd is None else f"{msg_trd}\n{msg0}"
                 utils.global_state.update_specific_field("T3_trd", msg_trd ) 
@@ -91,7 +104,18 @@ def T3_proc_callback(spfapi, global_params):    # T3线程：处理委托和成�
                 msg0 = f"💓 T3運行中({utils.get_tstr(global_params)})... | 持倉更新: {current_pos} → {pos0} " 
                 utils.output_msg_log(msg0, logger)
                 utils.global_state.update_specific_field("T3_mg1", msg0)
-                utils.global_state.update_specific_field("TOP_POS", f'持倉:{pos0}')              
+                utils.global_state.update_specific_field("TOP_POS", f'持倉:{pos0}') 
+                result_dict = calculator.calculate_net_pnl()  # 返回字典
+                custom_text = (
+                    f"總損益:  {result_dict['total_pnl_money']:>12,.0f} 元\n"
+                    f"淨損益:  {result_dict['net_pnl_money']:>12,.0f} 元\n"
+                    f"成本:    {result_dict['total_cost']:>12,.0f} 元\n"
+                    f"手續費:  {result_dict['total_commission']:>12,.0f} 元\n"
+                    f"交易稅:  {result_dict['total_tax']:>12,.0f} 元\n"
+                    f"交易次數: {result_dict['trade_count']:>12,d} 次\n"
+                    f"未平倉:  {result_dict['open_positions_count']:>12,d} 口"
+                )
+                utils.global_state.update_specific_field("X6_mg1", custom_text)        
             except queue.Empty:
                 pass
             except Exception as e:

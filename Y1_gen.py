@@ -1,5 +1,5 @@
-# 名稱:         Y1_histdata_proc.py
-# 功能:         小台指歷史數據 分年下載→去重→日盤篩選→完整性檢查→補齊→輸出
+# 名稱:         Y1_gen.py
+# 功能:         小台指歷史數據 下載→去重→日盤篩選→完整性檢查→補齊→存入數據表
 # 版本:         _01:2026/02/11 (新建)
 #
 # ------------------------------------------------------------------------------
@@ -8,13 +8,15 @@ import time
 import datetime
 import pandas as pd
 import sqlite3
+import logging
 #-----------------------------------
+import Class_utils as utils
 import Class_SPFAPI
-
 # 配置區 ------------------------------------------------------------------------
 class Config:
-    S_DATE  = '2025-01-01'
-    E_DATE  = '2026-02-11'
+    # 已取得 2020-0323 ~ 2026-0226 歷史數據
+    S_DATE  = '2020-03-22'
+    E_DATE  = '2021-12-31'
     # 日盤時段定義 (08:45:00 ~ 13:45:00)
     DAY_SESSION_START = datetime.time( 8, 45, 0)
     DAY_SESSION_END   = datetime.time(13, 45, 0)
@@ -25,6 +27,20 @@ class Config:
     BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
     OUTPUT_DIR = os.path.join(BASE_DIR, 'logs')
 # 核心處理函數 -------------------------------------------------------------------
+def _init_global_params(simu, d_str,logger):    # 初始化全局參數（主程式專責）
+    global_params = utils.GlobalParams()
+    global_params.simu = simu
+    if simu:
+        dt = datetime.datetime.strptime(d_str, '%Y-%m-%d')
+        global_params.simu_date = dt
+        utils.output_msg_log(f"🧪 模擬盤模式，使用測試日期: {dt}", logger)
+    else:
+        utils.output_msg_log(f"🚀 實盤模式，使用今天日期", logger)
+    global_params.init_t0()
+    global_params.validate()
+    utils.global_state.global_params = global_params
+    utils.global_state.g_latest_tick_dt0 = global_params.t0.tm_0835 
+    return global_params
 def download_kbars(spfapi) -> pd.DataFrame:                 # 下載/去重複/過濾留日盤數據
     # 參數  spfapi: 永豐金API實例;  s_date/e_date: 起訖日期字串 只能給日期 不包含時間
     # 輸出  df0 欄位 ['ts','Open','High','Low','Close','Volume','Amount','Datetime','time','date']
@@ -65,10 +81,16 @@ def check_and_fill_daily_bars(df: pd.DataFrame) -> dict:    # 按日檢查完整
         # 三元表達式 + dict 建構
         if cnt == Config.PERFECT_BARS:
             bars, status, comment = group, 'perfect', 'OK - 標準300根'
+        elif cnt > Config.PERFECT_BARS:
+            # 超過300根：取前300根（通常是多了13:45的K線）
+            bars = group.iloc[:Config.PERFECT_BARS]
+            status, comment = 'perfect', f'OK - 取前300根 (原{cnt}根)'
         elif cnt >= Config.MIN_BARS:
+            # 不足300根但可補齊
             bars = fill_missing_bars(group, date)
             status, comment = 'filled', f'補齊 {cnt}→{Config.PERFECT_BARS}根'
         else:
+            # 太少根，直接捨棄
             bars, status, comment = group, 'discarded', f'捨棄 {cnt}<{Config.MIN_BARS}根'
         results[date_str] = { 'date': date_str, 'bars': bars, 'status': status,'count': cnt, 'comment': comment }
     return results
@@ -139,11 +161,14 @@ def store_1mk_to_db(df: pd.DataFrame) -> None:              # 將分K歷史數�
         print(f"❌ 處理過程發生錯誤:{str(e)}")
 # 主流程 ------------------------------------------------------------------------
 def main():
-    ps0 = "="*70
-    print(f"{ps0}\n 小台指歷史數據處理系統\n{ps0}")
+    print(f"# Y1_gen.py (小台指歷史數據 下載→去重→日盤篩選→完整性檢查→補齊→存入數據表) --------------------#")
     time_start = datetime.datetime.now()
-    # 初始化API
-    spfapi = Class_SPFAPI.SPFAPI(simu=False)
+    # 初始化
+    d_str = '2025-12-30'
+    simu = True  # 模擬盤
+    logger = logging.getLogger(__name__)
+    global_params = _init_global_params(simu, d_str,logger)
+    spfapi = Class_SPFAPI.SPFAPI(global_params)
     spfapi.proc_login()
     time.sleep(3)
     df = download_kbars(spfapi)                 # 下載

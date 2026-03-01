@@ -291,10 +291,9 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
                 style = wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE
                 if height_multiplier > 1:
                     style |= wx.TE_MULTILINE | wx.TE_WORDWRAP
-
                 text_ctrl = wx.TextCtrl(
                     inner_panel, value="--",
-                    style=wx.TE_READONLY | wx.TE_LEFT | wx.BORDER_SIMPLE,
+                    style=style,
                     size=(width, height)
                 )
                 text_ctrl.SetFont(wx.Font(9, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL))
@@ -401,7 +400,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             # 更新持倉狀態
             self.current_position = utils.global_state.g_position
             # 只有當K線數量變化時才重繪
-            if current_count > 0 and current_count != self.last_kline_count:
+            if current_count > 0 and (self.last_kline_count == 0 or current_count != self.last_kline_count):
                 self.last_kline_count = current_count
                 self.draw_kline_chart(klines)
         except Exception as e:

@@ -278,7 +278,7 @@ class T4Engine:                 # T4 策略執行引擎
                 break
             # 心跳
             if time.time() - self.last_heartbeat >= Const.HEARTBEAT_INTERVAL:
-                msg0 = f"💓 T4運行中 |策略:{strategy_name} OR:{or_start}~{or_end}"
+                msg0 = f"💓 T4運行中({utils.get_tstr(global_params)})...|策略:{strategy_name} OR:{or_start}~{or_end}"
                 self.logger.info(msg0)
                 utils.global_state.update_specific_field("T4_mg1", msg0)
                 self.last_heartbeat = time.time()

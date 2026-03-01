@@ -251,9 +251,9 @@ class T1MarketData:                                             # T1 行情資�
     def _update_gui_fields(self, dt0, pri0, qty0):              # 更新 GUI 顯示欄位
         # GUI更新（每2秒最多更新一次）
         if self.params.simu:
-            update_interval = datetime.timedelta(seconds=1)   # 0.5
+            update_interval = datetime.timedelta(seconds=0.5)   # 0.5
         else:
-            update_interval = datetime.timedelta(seconds=2)     # 1
+            update_interval = datetime.timedelta(seconds=1)     # 1
         now = datetime.datetime.now()
         if self.use_hist:                   # 回補模式只更新內部變數，不更新GUI
             if pri0 != self.last_pri: self.last_pri = pri0
