@@ -61,7 +61,7 @@ MONTH_WEIGHTS_0845_0915 = {
     12: {'weight': 0.4, 'mode': 'rest', 'desc': '超級淡季', 'p_min': 20, 'p_max': 80}
 }
 
-MONTH_WEIGHTS = MONTH_WEIGHTS_0845_0915
+MONTH_WEIGHTS = MONTH_WEIGHTS_0900_0930
 
 # 敏感度分析參數範圍
 SENSITIVITY_RANGES = {
@@ -92,12 +92,13 @@ FIXED_PARAMS = {
 # ============================================================
 # 步驟1: 計算OR統計 (加入淡旺季調整)
 # ============================================================
-def calculate_or_stats(end_date, target_month):
+def calculate_or_stats(s_date, e_date, target_month):
     """
     取近半年數據計算OR統計 - 加入月份調整
     
     Args:
-        end_date: 訓練截止日期
+        s_date: 訓練開始日期
+        e_date: 訓練截止日期
         target_month: 目標月份 (要交易的月份)
     
     Returns:
@@ -109,25 +110,23 @@ def calculate_or_stats(end_date, target_month):
     # 檢查目標月份是否有效
     if target_month not in MONTH_WEIGHTS:
         print(f"⚠️ 警告：月份 {target_month} 不在權重表中，使用預設值")
-        month_config = {'weight': 1.0, 'mode': 'normal', 'desc': '普通', 
-                       'p_min': 10, 'p_max': 90}
+        month_config = {'weight': 1.0, 'mode': 'normal', 'desc': '普通', 'p_min': 10, 'p_max': 90}
     else:
         month_config = MONTH_WEIGHTS[target_month]
     
-    print(f"\n📊 步驟1: 計算OR統計 (訓練截止: {end_date})")
+    print(f"\n📊 步驟1: 計算OR統計 (數據起訖日期: {s_date}～{e_date})")
     print(f"   📅 目標月份: {target_month}月 ({month_config['desc']})")
     print(f"   權重: {month_config['weight']}, 模式: {month_config['mode']}")
     print(f"   使用百分位數: P{month_config['p_min']}-P{month_config['p_max']}")
-    
-    # 載入更多數據以確保有足夠交易日
-    extended_start = (end_date - datetime.timedelta(days=180)).replace(day=1)   # 取180天前 將日期調整到當月第一天
-    df = utils.load_data_from_db( extended_start.strftime('%Y-%m-%d'),   end_date.strftime('%Y-%m-%d')  )
+
+    df = utils.load_data_from_db( s_date.strftime('%Y-%m-%d'),   e_date.strftime('%Y-%m-%d')  )
     
     # 過濾 (08:45-09:15) or (09:00-09:29) (修正邊界問題：只用 < 09:30)
     df['time'] = df['dt0'].dt.time
     mask_0900 = (df['time'] >= datetime.time(9,  0)) & (df['time'] < datetime.time(9, 30))
     mask_0845 = (df['time'] >= datetime.time(8, 45)) & (df['time'] < datetime.time(9, 15))
-    mask = mask_0845
+    mask = mask_0900
+    print(f"   OR時間範圍: 09:00:00 ~ 09:29:59")
     df_morning = df[mask].copy()
     
     # 計算每日OR
@@ -144,7 +143,7 @@ def calculate_or_stats(end_date, target_month):
     # 根據月份調整百分位數
     p_min = np.percentile(or_values, month_config['p_min'])
     p_max = np.percentile(or_values, month_config['p_max'])
-    
+
     print(f"   實際交易日數: {len(daily_or)}")
     print(f"   計算結果: min={p_min:.0f}, max={p_max:.0f}")
     
@@ -170,13 +169,11 @@ def calculate_or_stats(end_date, target_month):
             'weight': month_config['weight']
         }
     }
-    
-    print(f"\n   📊 參考參數:")
-    print(f"     5%: {or_params['5%']['or_min_range']}~{or_params['5%']['or_max_range']}")
-    print(f"     10%: {or_params['10%']['or_min_range']}~{or_params['10%']['or_max_range']}")
-    print(f"     15%: {or_params['15%']['or_min_range']}~{or_params['15%']['or_max_range']}")
-    print(f"     ✅ 本月採用: {or_params['season_adjusted']['or_min_range']}~{or_params['season_adjusted']['or_max_range']}")
-    
+    print(f"   📊 參考參數:")
+    print(f"    5%: {or_params['5%']['or_min_range']}~{or_params['5%']['or_max_range']}")
+    print(f"   10%: {or_params['10%']['or_min_range']}~{or_params['10%']['or_max_range']}")
+    print(f"   15%: {or_params['15%']['or_min_range']}~{or_params['15%']['or_max_range']}")
+    print(f"   ✅ 本月採用: {or_params['season_adjusted']['or_min_range']}~{or_params['season_adjusted']['or_max_range']}")
     return or_params, daily_or
 
 
@@ -187,27 +184,19 @@ def generate_uniform_samples(combinations, n_samples=8):
     """均勻分佈選取參數組合"""
     if len(combinations) <= n_samples:
         return combinations
-    
     step = len(combinations) // n_samples
     indices = [i * step for i in range(n_samples)]
     return [combinations[i] for i in indices]
 
 def run_sensitivity(or_params, train_start, train_end):
     """執行敏感度分析 - 使用均勻分佈選取參數"""
-    print(f"\n🔍 步驟2: 敏感度分析 (8參數)")
-
+    print(f"\n📊 步驟2: 敏感度分析 (8參數)  (數據起訖日期: {train_start}～{train_end})")
     start_time = time.time()
-    start_datetime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    print(f"   開始時間: {start_datetime}")
-    
     results = []
-    
     # 使用季節調整後的OR參數
     season_params = or_params['season_adjusted']
-    
-    print(f"\n   使用OR參數: {season_params['or_min_range']}~{season_params['or_max_range']}")
+    print(f"   使用OR參數: {season_params['or_min_range']}~{season_params['or_max_range']}")
     print(f"   模式: {season_params['mode']}, 權重: {season_params['weight']}")
-    
     # 產生所有組合
     combinations = list(itertools.product(
         SENSITIVITY_RANGES['buffer_ratio'],
@@ -217,10 +206,8 @@ def run_sensitivity(or_params, train_start, train_end):
         SENSITIVITY_RANGES['stage3_offset_mult'],
         SENSITIVITY_RANGES['stage4_offset_mult']
     ))
-    
     # 均勻選取8組 (修正：從隨機改為均勻分佈)
     test_combinations = generate_uniform_samples(combinations, 8)
-    
     # 準備測試參數
     test_params = []
     for combo in test_combinations:
@@ -240,7 +227,6 @@ def run_sensitivity(or_params, train_start, train_end):
             'weight': season_params['weight']
         }
         test_params.append(params)
-    
     # 平行回測 (加入timeout)
     try:
         with Pool(processes=N_PROCESSES) as pool:
@@ -254,21 +240,17 @@ def run_sensitivity(or_params, train_start, train_end):
     except Exception as e:
         print(f"❌ 敏感度分析錯誤: {e}")
         return pd.DataFrame()
-    
     # 分析結果
     df = pd.DataFrame(results)
     # 🔥 計算結束時間和耗時
     end_time = time.time()
     end_datetime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     elapsed = end_time - start_time
-
-    print(f"\n📊 敏感度分析結果:")
-    print(f"  結束時間: {end_datetime}")
-    print(f"  耗時: {elapsed:.1f} 秒 ({elapsed/60:.1f} 分鐘)")
-    print(f"  有效測試: {len(df)} 組")
-    if not df.empty:
-        print(f"  最佳夏普: {df['sharpe'].max():.2f}")
-    
+    print(f"   📊 敏感度分析結果:")
+    print(f"      結束時間: {end_datetime}")
+    print(f"      耗時: {elapsed:.1f} 秒 ({elapsed/60:.1f} 分鐘)")
+    print(f"      有效測試: {len(df)} 組")
+    if not df.empty:  print(f"      最佳夏普: {df['sharpe'].max():.2f}")
     return df
 
 
@@ -277,11 +259,9 @@ def run_sensitivity(or_params, train_start, train_end):
 # ============================================================
 def run_optimize(season_params, train_start, train_end):
     """執行參數優化"""
-    print(f"\n🎯 步驟3: 參數優化 (6參數熱區細調)")
+    print(f"\n🎯 步驟3: 參數優化 (6參數熱區細調)  (數據起訖日期: {train_start}～{train_end})")
     # 🔥 記錄開始時間
     start_time = time.time()
-    start_datetime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    print(f"   開始時間: {start_datetime}")
     # 產生所有組合
     combinations = list(itertools.product(
         OPTIMIZE_RANGES['buffer_ratio'],
@@ -291,9 +271,7 @@ def run_optimize(season_params, train_start, train_end):
         OPTIMIZE_RANGES['stage3_offset_mult'],
         OPTIMIZE_RANGES['stage4_offset_mult']
     ))
-    
-    print(f"  總組合數: {len(combinations)}")
-    
+    print(f"   總組合數: {len(combinations)}")
     # 準備參數
     test_params = []
     for combo in combinations:
@@ -312,7 +290,6 @@ def run_optimize(season_params, train_start, train_end):
             'weight': season_params['weight']
         }
         test_params.append(params)
-    
     # 平行回測 (加入timeout)
     try:
         with Pool(processes=N_PROCESSES) as pool:
@@ -330,31 +307,51 @@ def run_optimize(season_params, train_start, train_end):
     if not results:
         print("❌ 沒有有效的回測結果")
         return None
-    
     df = pd.DataFrame(results)
-    
     # 找出最佳
     best = df.loc[df['sharpe'].idxmax()]
     # 🔥 計算結束時間和耗時
     end_time = time.time()
     end_datetime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     elapsed = end_time - start_time
-    
-    print(f"\n✨ 最佳參數組合:")
-    print(f"  結束時間: {end_datetime}")
-    print(f"  耗時: {elapsed:.1f} 秒 ({elapsed/60:.1f} 分鐘)")
-
-    print(f"  or_min_range: {best['or_min_range']}")
-    print(f"  or_max_range: {best['or_max_range']}")
-    print(f"  buffer_ratio: {best['buffer_ratio']}")
-    print(f"  stop_ratio: {best['stop_ratio']}")
-    print(f"  ma_activation_base: {best['ma_activation_base']}")
-    print(f"  stage2_offset_mult: {best['stage2_offset_mult']}")
-    print(f"  stage3_offset_mult: {best['stage3_offset_mult']}")
-    print(f"  stage4_offset_mult: {best['stage4_offset_mult']}")
-    print(f"  夏普比率: {best['sharpe']:.2f}")
-    
+    print(f"   ✨ 最佳參數組合:")
+    print(f"      結束時間: {end_datetime}")
+    print(f"      耗時: {elapsed:.1f} 秒 ({elapsed/60:.1f} 分鐘)")
+    print(f"      or_min_range: {best['or_min_range']}")
+    print(f"      or_max_range: {best['or_max_range']}")
+    print(f"      buffer_ratio: {best['buffer_ratio']}")
+    print(f"      stop_ratio: {best['stop_ratio']}")
+    print(f"      ma_activation_base: {best['ma_activation_base']}")
+    print(f"      stage2_offset_mult: {best['stage2_offset_mult']}")
+    print(f"      stage3_offset_mult: {best['stage3_offset_mult']}")
+    print(f"      stage4_offset_mult: {best['stage4_offset_mult']}")
+    print(f"      夏普比率: {best['sharpe']:.2f}")
     return best.to_dict()
+
+def save_optimization_report(best_params, month, season_info, train_start, train_end, elapsed):
+    """儲存優化報表"""
+    report_file = f"optimize_report_{month}.txt"
+    
+    with open(report_file, 'w', encoding='utf-8') as f:
+        f.write("="*60 + "\n")
+        f.write("📊 月度參數優化報表\n")
+        f.write("="*60 + "\n")
+        f.write(f"執行時間: {datetime.datetime.now()}\n")
+        f.write(f"目標月份: {month}\n")
+        f.write(f"訓練期間: {train_start} ~ {train_end}\n")
+        f.write(f"耗時: {elapsed:.1f} 分鐘\n")
+        f.write(f"月份模式: {season_info['mode']}\n")
+        f.write(f"權重: {season_info['weight']}\n")
+        f.write("-"*60 + "\n")
+        f.write("最佳參數:\n")
+        for key, value in best_params.items():
+            f.write(f"  {key}: {value}\n")
+        f.write("="*60 + "\n")
+    
+    print(f"📄 報表已儲存: {report_file}")
+    return report_file
+
+# 在 main() 最後呼叫
 
 
 # ============================================================
@@ -366,50 +363,41 @@ def run_backtest(params, train_start, train_end):
         # 載入基礎配置
         with open(BASE_CONFIG, 'r') as f:
             config = yaml.safe_load(f)
-        
+
         # 更新參數
         config['data']['start_date'] = train_start
         config['data']['end_date'] = train_end
-        
         # 更新策略參數
         for key, value in params.items():
             if key in config['strategy']:
                 config['strategy'][key] = value
             elif 'profit_stage' in config['strategy'] and key in config['strategy']['profit_stage']:
                 config['strategy']['profit_stage'][key] = value
-        
         # 直接呼叫記憶體版本
         result = run_backtest_from_dict(config)
-        
         if result['success']:
             params['sharpe'] = result['metrics'].get('sharpe_ratio', 0)
             return params
         else:
             return None
-        
     except Exception as e:
         print(f"  回測錯誤: {e}")
         return None
-
-
 
 # ============================================================
 # 步驟4: 產生本月設定檔 (加入月份備註)
 # ============================================================
 def generate_monthly_config(best_params, month, season_info):
     """產生本月策略設定檔 - 加入月份資訊"""
-    
     # 載入基礎配置
     with open(BASE_CONFIG, 'r') as f:
         config = yaml.safe_load(f)
-    
     # 更新參數
     for key, value in best_params.items():
         if key in config['strategy']:
             config['strategy'][key] = value
         elif 'profit_stage' in config['strategy'] and key in config['strategy']['profit_stage']:
             config['strategy']['profit_stage'][key] = value
-    
     # 加入月份註解
     config['strategy']['month_info'] = {
         'target_month': month,
@@ -417,15 +405,12 @@ def generate_monthly_config(best_params, month, season_info):
         'season_weight': season_info['weight'],
         'or_adjustment': f"P{season_info['p_min']}-P{season_info['p_max']}"
     }
-    
     # 寫入新設定檔
     output_file = f"config_orb_{month}.yaml"
     with open(output_file, 'w', encoding='utf-8') as f:
         yaml.dump(config, f, allow_unicode=True, sort_keys=False)
-    
     print(f"  ✅ 已儲存: {output_file}")
     return output_file
-
 
 # ============================================================
 # 主程式
@@ -456,26 +441,21 @@ def main():
     # 目標月份 = 執行日期的月份 (要交易的那個月)
     target_month = execute_date.month
     target_year = execute_date.year
-    
     # 訓練期間 = 執行日期前N天 ~ 前一天
-    train_end = execute_date - datetime.timedelta(days=1)
-    # 先抓8個月，實際交易日數由 calculate_or_stats 控制
-    train_start = train_end - datetime.timedelta(days=240)
-    
+    train_end   = execute_date - datetime.timedelta(days=1)
+    train_start = (train_end - datetime.timedelta(days=180)).replace(day=1)   # 取180天前 將日期調整到當月第一天
+
     month = execute_date.strftime('%Y%m')
     train_start_str = train_start.strftime('%Y-%m-%d')
-    train_end_str = train_end.strftime('%Y-%m-%d')
-    
+    train_end_str   = train_end.strftime('%Y-%m-%d')
     print(f"執行日期: {execute_date.date()}")
     print(f"訓練期間: {train_start_str} ~ {train_end_str}")
     print(f"目標月份: {target_year}年{target_month}月 (要交易的月份)")
     print(f"使用核心數: {N_PROCESSES}")
-    
     start_time = time.time()
-    
+
     # 步驟1: 計算OR統計 (含淡旺季調整)
-    or_params, daily_or = calculate_or_stats(train_end, target_month)
-    
+    or_params, daily_or = calculate_or_stats(train_start, train_end, target_month)
     # 取得季節調整後的參數
     season_params = or_params['season_adjusted']
     season_info = {
@@ -488,21 +468,18 @@ def main():
     
     # 步驟2: 敏感度分析
     sensitivity_results = run_sensitivity(or_params, train_start_str, train_end_str)
-    
     if sensitivity_results.empty:
         print("❌ 敏感度分析失敗")
         return
     
     # 步驟3: 參數優化
     best_params = run_optimize(season_params, train_start_str, train_end_str)
-    
     if best_params is None:
         print("❌ 參數優化失敗")
         return
     
     # 步驟4: 產生本月設定檔
     config_file = generate_monthly_config(best_params, month, season_info)
-    
     elapsed = time.time() - start_time
     print(f"\n✅ 完成！耗時: {elapsed/60:.1f} 分鐘")
     print(f"本月策略設定檔: {config_file}")
@@ -515,6 +492,9 @@ def main():
         print(f"\n⭐ 淡季建議: 保守操作，倉位降至 {weight}倍，或考慮休息")
     else:
         print(f"\n⚖️ 正常月份: 正常操作")
+
+    
+    report_file = save_optimization_report( best_params, month, season_info, train_start_str, train_end_str, elapsed/60 )    
 
 
 if __name__ == "__main__":

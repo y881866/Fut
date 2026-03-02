@@ -1,7 +1,7 @@
 data:
   db_path: /home/yar/Python/Fut/data/fut01.db
   table_name: MXF01K
-  start_date: '2025-01-01'
+  start_date: '2025-07-01'
   end_date: '2025-12-31'
 strategy_loader:
   name: ORBStrategy
@@ -9,17 +9,17 @@ strategy_loader:
   class: ORBStrategy
 strategy:
   or_start: 08:45
-  or_end: 09:00
+  or_end: 09:15
   or_period: 30
   or_min_range: 80
   or_max_range: 230
-  buffer_ratio: 0.055
+  buffer_ratio: 0.07
   buffer_min: 5
   buffer_max: 30
   trade_start: 09:30
   trade_end: '12:00'
   force_exit: '13:00'
-  stop_ratio: 0.25
+  stop_ratio: 0.28
   stop_min: 30
   stop_max: 80
   ma_activation_base: 10
@@ -35,7 +35,7 @@ strategy:
     stage1_offset_mult: -0.1
     stage2_offset_mult: -0.35
     stage3_offset_mult: -0.6
-    stage4_offset_mult: -1.2
+    stage4_offset_mult: -1.35
   volume_filter_enabled: false
   volume_ma_period: 60
   volume_breakout_ratio: 1.1

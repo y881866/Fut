@@ -5,7 +5,7 @@
 data:
   db_path: '/home/yar/Python/Fut/data/fut01.db'
   table_name: 'MXF01K'
-  start_date: '2025-01-01'
+  start_date: '2025-07-01'
   end_date:   '2025-12-31'
 
 # ========== 策略載入 ==========
@@ -18,7 +18,7 @@ strategy_loader:
 strategy:
   # ----- 開盤區間設定 (30分鐘) -----
   or_start: '08:45'
-  or_end:   '09:00'
+  or_end:   '09:15'
   or_period: 30
   or_min_range: 82        # 10% 範圍
   or_max_range: 300       # 10% 範圍

@@ -1,0 +1,104 @@
+# ORB Strategy Backtrader Configuration
+# 小台指 Opening Range Breakout 策略配置 - 30分鐘最佳參數 (夏普 3.39)
+
+# ========== 數據設定 ==========
+data:
+  db_path: '/home/yar/Python/Fut/data/fut01.db'
+  table_name: 'MXF01K'
+  start_date: '2025-07-01'
+  end_date:   '2025-12-31'
+
+# ========== 策略載入 ==========
+strategy_loader:
+  name:   'ORBStrategy'
+  module: 'strategies.strategy_orb'
+  class:  'ORBStrategy'
+
+# ========== 策略參數 ==========
+strategy:
+  # ----- 開盤區間設定 (30分鐘) -----
+  or_start: '09:00'
+  or_end:   '09:30'
+  or_period: 30
+  or_min_range: 82        # 10% 範圍
+  or_max_range: 300       # 10% 範圍
+  
+  # ----- 第一階段：緩衝區 (優化: 0.065) -----
+  buffer_ratio: 0.065
+  buffer_min: 5
+  buffer_max: 30
+  
+  # ----- 交易時段 -----
+  trade_start: '09:31'
+  trade_end: '12:00'
+  force_exit: '13:00'
+  
+  # ----- 第二階段：動態停損 (優化: 0.27) -----
+  stop_ratio: 0.27
+  stop_min: 30
+  stop_max: 80
+  
+  # ----- 第三階段：動態觀察期 (優化: 11) -----
+  ma_activation_base: 11
+  ma_activation_min: 5
+  ma_activation_max: 15
+  
+  # ----- 第四階段：浮盈感知 (優化結果) -----
+  profit_stage:
+    # 閾值倍數 (保持不變)
+    stage1_threshold_mult: -1.0
+    stage2_threshold_mult: 0.8
+    stage3_threshold_mult: 1.5
+    
+    # MA週期基礎
+    ma_base_divisor: 12
+    ma_min: 5
+    ma_max: 15
+    
+    # 偏移量倍數 (優化結果)
+    stage1_offset_mult: -0.1     # 固定
+    stage2_offset_mult: -0.5     # 優化值
+    stage3_offset_mult: -0.6     # 優化值
+    stage4_offset_mult: -1.35    # 優化值
+
+  # ----- 入場篩選條件 (從原檔保留) -----
+  volume_filter_enabled: false
+  volume_ma_period: 60
+  volume_breakout_ratio: 1.10
+  or_avg_volume_min: 300
+  
+  # ----- 波動率篩選 (從原檔保留) -----
+  volatility_filter_enabled: true
+  atr_period: 14
+  atr_min: 4
+  atr_max: 16
+  or_range_atr_min: 1.0
+  or_range_atr_max: 15.0
+  
+  # ----- 交易限制 -----
+  max_trades_per_day: 2
+
+# ========== 交易成本 ==========
+costs:
+  commission: 16
+  tax_rate: 0.00002
+  slippage: 1
+
+# ========== 合約規格 ==========
+contract:
+  name: 'MXF'
+  multiplier: 50
+  margin: 44500
+  tick_size: 1
+
+# ========== 回測設定 ==========
+backtest:
+  initial_cash: 1000000
+
+# ========== 輸出設定 ==========
+output:
+  base_dir: './output'
+  log_to_file: true
+  log_to_console: false
+  log_level: 'INFO'
+  trades_csv: 'trades_{date}.csv'
