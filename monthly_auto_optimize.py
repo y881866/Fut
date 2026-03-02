@@ -19,18 +19,19 @@ import random
 from multiprocessing import Pool, TimeoutError
 import time
 import multiprocessing
+from backtest import run_backtest_from_dict
 
 # ============================================================
 # 配置
 # ============================================================
-BASE_CONFIG = 'config_orb_004.yaml'
+BASE_CONFIG = None 
 # 自動偵測CPU核心數，避免寫死
 N_PROCESSES = multiprocessing.cpu_count()
 
 # ============================================================
 # 📅 淡旺季權重表 (從 monthly_stats.py 的結果得出)
 # ============================================================
-MONTH_WEIGHTS = {
+MONTH_WEIGHTS_0900_0930 = {
     1: {'weight': 1.2, 'mode': 'aggressive', 'desc': '旺季', 'p_min': 8, 'p_max': 92},
     2: {'weight': 0.8, 'mode': 'cautious', 'desc': '特殊月', 'p_min': 10, 'p_max': 90},
     3: {'weight': 0.8, 'mode': 'conservative', 'desc': '普通偏淡', 'p_min': 12, 'p_max': 88},
@@ -44,6 +45,23 @@ MONTH_WEIGHTS = {
     11: {'weight': 1.0, 'mode': 'normal', 'desc': '次旺', 'p_min': 10, 'p_max': 90},
     12: {'weight': 0.6, 'mode': 'rest', 'desc': '淡季', 'p_min': 15, 'p_max': 85}
 }
+
+MONTH_WEIGHTS_0845_0915 = {
+    1: {'weight': 1.1, 'mode': 'normal', 'desc': '次旺', 'p_min': 10, 'p_max': 90},
+    2: {'weight': 1.3, 'mode': 'aggressive', 'desc': '超級旺季', 'p_min': 5, 'p_max': 95},
+    3: {'weight': 1.0, 'mode': 'normal', 'desc': '次旺', 'p_min': 10, 'p_max': 90},
+    4: {'weight': 0.9, 'mode': 'conservative', 'desc': '普通', 'p_min': 12, 'p_max': 88},
+    5: {'weight': 1.1, 'mode': 'normal', 'desc': '次旺', 'p_min': 10, 'p_max': 90},
+    6: {'weight': 0.7, 'mode': 'cautious', 'desc': '淡季', 'p_min': 15, 'p_max': 85},
+    7: {'weight': 1.2, 'mode': 'aggressive', 'desc': '旺季', 'p_min': 8, 'p_max': 92},
+    8: {'weight': 1.3, 'mode': 'aggressive', 'desc': '超級旺季', 'p_min': 5, 'p_max': 95},
+    9: {'weight': 0.7, 'mode': 'cautious', 'desc': '淡季', 'p_min': 15, 'p_max': 85},
+    10: {'weight': 1.2, 'mode': 'aggressive', 'desc': '旺季', 'p_min': 8, 'p_max': 92},
+    11: {'weight': 0.9, 'mode': 'conservative', 'desc': '普通', 'p_min': 12, 'p_max': 88},
+    12: {'weight': 0.4, 'mode': 'rest', 'desc': '超級淡季', 'p_min': 20, 'p_max': 80}
+}
+
+MONTH_WEIGHTS = MONTH_WEIGHTS_0845_0915
 
 # 敏感度分析參數範圍
 SENSITIVITY_RANGES = {
@@ -74,14 +92,13 @@ FIXED_PARAMS = {
 # ============================================================
 # 步驟1: 計算OR統計 (加入淡旺季調整)
 # ============================================================
-def calculate_or_stats(end_date, target_month, min_trading_days=120):
+def calculate_or_stats(end_date, target_month):
     """
     取近半年數據計算OR統計 - 加入月份調整
     
     Args:
         end_date: 訓練截止日期
         target_month: 目標月份 (要交易的月份)
-        min_trading_days: 最少需要的交易日數
     
     Returns:
         or_params: 參數字典
@@ -103,15 +120,14 @@ def calculate_or_stats(end_date, target_month, min_trading_days=120):
     print(f"   使用百分位數: P{month_config['p_min']}-P{month_config['p_max']}")
     
     # 載入更多數據以確保有足夠交易日
-    extended_start = end_date - datetime.timedelta(days=240)  # 先抓8個月
-    df = utils.load_data_from_db(
-        extended_start.strftime('%Y-%m-%d'),
-        end_date.strftime('%Y-%m-%d')
-    )
+    extended_start = (end_date - datetime.timedelta(days=180)).replace(day=1)   # 取180天前 將日期調整到當月第一天
+    df = utils.load_data_from_db( extended_start.strftime('%Y-%m-%d'),   end_date.strftime('%Y-%m-%d')  )
     
-    # 過濾 09:00-09:29 (修正邊界問題：只用 < 09:30)
+    # 過濾 (08:45-09:15) or (09:00-09:29) (修正邊界問題：只用 < 09:30)
     df['time'] = df['dt0'].dt.time
-    mask = (df['time'] >= datetime.time(9, 0)) & (df['time'] < datetime.time(9, 30))
+    mask_0900 = (df['time'] >= datetime.time(9,  0)) & (df['time'] < datetime.time(9, 30))
+    mask_0845 = (df['time'] >= datetime.time(8, 45)) & (df['time'] < datetime.time(9, 15))
+    mask = mask_0845
     df_morning = df[mask].copy()
     
     # 計算每日OR
@@ -120,13 +136,9 @@ def calculate_or_stats(end_date, target_month, min_trading_days=120):
         lambda x: x['High'].max() - x['Low'].min()
     ).reset_index()
     daily_or.columns = ['date', 'or_range']
-    
-    # 確保有足夠交易日
-    if len(daily_or) < min_trading_days:
-        print(f"⚠️ 警告：只有 {len(daily_or)} 個交易日，少於建議的 {min_trading_days}")
-    
+       
     # 取最近 N 個交易日 (按日期排序)
-    daily_or = daily_or.sort_values('date').tail(min_trading_days)
+    daily_or = daily_or.sort_values('date')
     or_values = daily_or['or_range'].values
     
     # 根據月份調整百分位數
@@ -346,11 +358,10 @@ def run_optimize(season_params, train_start, train_end):
 
 
 # ============================================================
-# 回測函數 (共用)
+# 回測函數 (共用) - 記憶體版本
 # ============================================================
 def run_backtest(params, train_start, train_end):
-    """執行單次回測"""
-    #print(f"  子進程 PID: {os.getpid()} 開始工作")  # ← 加入這行
+    """執行單次回測 - 直接使用記憶體，不寫檔案"""
     try:
         # 載入基礎配置
         with open(BASE_CONFIG, 'r') as f:
@@ -360,46 +371,26 @@ def run_backtest(params, train_start, train_end):
         config['data']['start_date'] = train_start
         config['data']['end_date'] = train_end
         
+        # 更新策略參數
         for key, value in params.items():
             if key in config['strategy']:
                 config['strategy'][key] = value
             elif 'profit_stage' in config['strategy'] and key in config['strategy']['profit_stage']:
                 config['strategy']['profit_stage'][key] = value
         
-        # 寫入臨時配置
-        temp_file = f"temp_{datetime.datetime.now().timestamp()}_{random.randint(1000,9999)}.yaml"
-        with open(temp_file, 'w') as f:
-            yaml.dump(config, f)
+        # 直接呼叫記憶體版本
+        result = run_backtest_from_dict(config)
         
-        # 執行回測
-        cmd = f"python backtest.py --config {temp_file} --output temp.csv"
-        result = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
-        
-        # 解析結果
-        sharpe = None
-        for line in result.stdout.split('\n'):
-            if '夏普比率:' in line:
-                try:
-                    sharpe = float(line.split(':')[1].strip())
-                except:
-                    pass
-        
-        # 清理
-        os.remove(temp_file)
-        if os.path.exists('temp.csv'):
-            os.remove('temp.csv')
-        
-        # 明確的成功/失敗判斷
-        if result.returncode == 0 and sharpe is not None:
-            params['sharpe'] = sharpe
+        if result['success']:
+            params['sharpe'] = result['metrics'].get('sharpe_ratio', 0)
             return params
+        else:
+            return None
         
-    except subprocess.TimeoutExpired:
-        print(f"  回測 timeout")
     except Exception as e:
         print(f"  回測錯誤: {e}")
-    
-    return None  # 明確返回None表示失敗
+        return None
+
 
 
 # ============================================================
@@ -440,20 +431,18 @@ def generate_monthly_config(best_params, month, season_info):
 # 主程式
 # ============================================================
 def main():
-    global N_PROCESSES
+    global N_PROCESSES, BASE_CONFIG 
     parser = argparse.ArgumentParser(description='月度自動參數優化 (淡旺季調整版)')
-    parser.add_argument('--config', '-c', default='config_orb_004.yaml', help='基礎設定檔')
+    parser.add_argument('--config', '-c', default='config_orb_005.yaml', help='基礎設定檔')
     parser.add_argument('--date', '-d', help='執行日期 (YYYY-MM-DD)，預設今天')
-    parser.add_argument('--cores', '-n', type=int, default=N_PROCESSES,
-                       help=f'平行處理核心數 (預設: {N_PROCESSES})')
-    parser.add_argument('--min-days', type=int, default=120,   help='最少交易日數 (預設: 120)')
+    parser.add_argument('--cores', '-n', type=int, default=N_PROCESSES,  help=f'平行處理核心數 (預設: {N_PROCESSES})')
     
     args = parser.parse_args()
     
     # 設定核心數
 
     N_PROCESSES = args.cores
-    
+    BASE_CONFIG = args.config
     print("="*70)
     print("🚀 月度自動參數優化 (淡旺季調整版)")
     print("="*70)
@@ -481,12 +470,11 @@ def main():
     print(f"訓練期間: {train_start_str} ~ {train_end_str}")
     print(f"目標月份: {target_year}年{target_month}月 (要交易的月份)")
     print(f"使用核心數: {N_PROCESSES}")
-    print(f"最少交易日數: {args.min_days}")
     
     start_time = time.time()
     
     # 步驟1: 計算OR統計 (含淡旺季調整)
-    or_params, daily_or = calculate_or_stats(train_end, target_month, args.min_days)
+    or_params, daily_or = calculate_or_stats(train_end, target_month)
     
     # 取得季節調整後的參數
     season_params = or_params['season_adjusted']

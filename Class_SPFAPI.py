@@ -219,43 +219,33 @@ class SPFAPI:
         trades = self.api.list_trades()
         return trades
     # 查詢賬戶資金信息----------------------------------------------------------#
-    def get_account(self):                              # 透過api接口 获取期货账户基础信息 + 保证金资金数据
+    def get_account(self):                              # 查詢期貨帳戶保證金資訊
         try:
             time.sleep(1)
             self.api.update_status(self.api.futopt_account)
-            # 1. 筛选期货账户（仅保留核心筛选逻辑）
+            # 取得帳戶資訊
             fut_account = next((acc for acc in self.api.list_accounts() if acc.account_type == "F"), None)
-            if not fut_account:
-                utils.output_msg_log(f'❌ 未找到期货账户: {self.api.futopt_account} ', self.logger, logging.ERROR)
-                return None
-            # 2. 调用API规格要求的保证金查询接口
             margin_data = self.api.margin(self.api.futopt_account)
             if not margin_data:
-                utils.output_msg_log(f'❌ 保证金数据查询失败: {self.api.futopt_account} ', self.logger, logging.ERROR)
+                utils.output_msg_log(f'❌ 保証金數據查詢失敗: {self.api.futopt_account} ', self.logger, logging.ERROR)
                 return None
-            # 3. 精简整合核心字段（保留交易关键的保证金数据，剔除冗余）
+            # 核心欄位
             account_info = {
-                # 基础账户信息（仅保留必要项）
-                "账户ID": fut_account.account_id,
-                # 核心保证金字段（匹配API规格，聚焦交易风控关键指标）
-                "可用保证金": round(margin_data.available_margin, 2),
-                "账户净值": round(margin_data.equity, 2),
-                "原始保证金": round(margin_data.initial_margin, 2),
-                "维持保证金": round(margin_data.maintenance_margin, 2),
-                "风险指标": round(margin_data.risk_indicator, 2),
-                "今日结算损益": round(margin_data.today_settle_profitloss, 2),
-                "昨日余额": round(margin_data.yesterday_balance, 2)
+                "帳戶ID": fut_account.account_id if fut_account else "未知",
+                "可用保證金": round(margin_data.available_margin, 2),
+                "帳戶淨值": round(margin_data.equity, 2),
+                "原始保證金": round(margin_data.initial_margin, 2),
+                "維持保證金": round(margin_data.maintenance_margin, 2),
+                "風險指標": round(margin_data.risk_indicator, 2),
+                "昨日餘額": round(margin_data.yesterday_balance, 2),
+                "今日餘額": round(margin_data.today_balance, 2),
+                "期貨平倉損益": round(margin_data.future_settle_profitloss, 2),
             }
-            utils.output_msg_log(f'✅ 保证金账户查询成功/可用保证金: {round(margin_data.available_margin, 2)}', self.logger, logging.INFO)
-
-            # 格式化输出（精简打印内容，突出核心数据）
-            print("\n======= 【保证金账户查询结果】=======")
-            print(json.dumps(account_info, ensure_ascii=False, indent=2))
-            print("======================================\n")
+            utils.output_msg_log(f'✅ 保証金帳戶查詢成功 | 可用保証金: {round(margin_data.available_margin, 2)}', self.logger, logging.INFO )
             return account_info
         except Exception as e:
-            utils.output_msg_log(f'❌ 保证金查询报错: {self.api.futopt_account}, {str(e)}', self.logger, logging.ERROR)
-            return None      
+            utils.output_msg_log(f'❌ 保証金查詢報錯: {e}', self.logger, logging.ERROR)
+            return None
     def get_position(self, fut_code):                   # 查詢持仓信
         # 适配永丰金官方API规格的期货持仓查询（单合约专用）
         # 参数：

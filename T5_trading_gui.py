@@ -68,6 +68,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         self.figure = None
         self.canvas = None
         self.chart_panel = None
+        self.market_open_time = None 
         self.init_ui()
         self.setup_timers(auto_close_seconds)
         self.Show()
@@ -368,7 +369,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         # 時間顯示刷新 1秒
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.on_timer, self.timer)  
-        self.timer.Start(1000)
+        self.timer.Start(1000)       
         # 設定 時間到(13:46) 自動關閉GUI   (暫時停用) 
         #if auto_close_seconds > 0:
         #    self.close_timer = wx.Timer(self)
@@ -383,10 +384,39 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         self.datetime_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.update_datetime_display, self.datetime_timer)
         self.datetime_timer.Start(1000)
+        # 顯示距離開盤秒數
+        self.countdown_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self.on_countdown_timer, self.countdown_timer)
+        self.countdown_timer.Start(1000)  # 每秒更新
     def on_timer(self, event):                                      # 定時器事件
         self.process_field_updates()
         if utils.global_state.flg_close:
             self.close()
+    def set_market_open_time(self, open_time):                      # 由 T0 呼叫，設定開盤時間
+        self.market_open_time = open_time
+        self.on_countdown_timer(None)
+    def on_countdown_timer(self, event):                            # 每秒更新開盤倒數
+        if not self.market_open_time:                return
+        if utils.global_state.global_params.simu:    return
+        now = datetime.datetime.now()
+        if now < self.market_open_time:
+            remaining = (self.market_open_time - now).seconds
+            # 格式化顯示
+            if remaining >= 60:
+                minutes = remaining // 60
+                seconds = remaining % 60
+                display = f"⏰ 距離開盤 {minutes}分{seconds:02d}秒"
+            else:
+                display = f"⏰ 距離開盤 {remaining:2d}秒"
+            # 更新 GUI 欄位
+            if "T0_mg2" in self.field_displays:
+                self.field_displays["T0_mg2"].SetValue(display)
+        else:
+            # 開盤時間到
+            if "T0_mg2" in self.field_displays:
+                self.field_displays["T0_mg2"].SetValue("⏰ 開盤時間到")
+            # 可選擇停止定時器節省資源
+            self.countdown_timer.Stop()
     def update_kline_chart(self, event=None):                       # 更新 K 線圖 - 使用增強版資料
         try:
             # 1. 優先使用增強版K線
@@ -408,8 +438,10 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             import traceback
             traceback.print_exc()
     def update_datetime_display(self, event):                       # 更新日期時間顯示
-        #now = datetime.datetime.now()
-        now = utils.global_state.g_latest_tick_dt0
+        if utils.global_state.global_params.simu:
+            now = utils.global_state.g_latest_tick_dt0
+        else:
+            now = datetime.datetime.now()
         self.date_label.SetLabel(now.strftime("%Y/%m/%d"))
         self.time_label.SetLabel(now.strftime("%H:%M:%S"))
         if now.second % 2 == 0:
@@ -455,7 +487,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         #self.close()
     def close(self):                                                # 關閉GUI 銷毀窗口
         try:
-            for timer_name in ['timer', 'close_timer', 'kline_timer', 'datetime_timer']:
+            for timer_name in ['timer', 'close_timer', 'kline_timer', 'datetime_timer', 'countdown_timer']:
                 timer = getattr(self, timer_name, None)
                 if timer and timer.IsRunning():
                     timer.Stop()

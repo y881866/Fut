@@ -34,7 +34,7 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
         if not account:
             utils.output_msg_log("無法查詢帳戶", logger, logging.ERROR)
             return False
-        available = account.get("可用保证金", 0)
+        available = account.get("可用保證金", 0)
         if available < REQUIRED_MARGIN:
             utils.output_msg_log(f"保證金不足 | 需:{REQUIRED_MARGIN} 可用:{available}", logger, logging.WARNING)
             return False

@@ -24,9 +24,11 @@ def load_all_data():
     
     df = utils.load_data_from_db('2020-03-23', '2026-02-26')
     
-    # 過濾 09:00-09:30 的數據
+    # 過濾 08:45-09:15 或 09:00-09:30 的數據
     df['time'] = df['dt0'].dt.time
-    mask = (df['time'] >= datetime.time(9, 0)) & (df['time'] <= datetime.time(9, 30))
+    mask_0900 = (df['time'] >= datetime.time(9, 0)) & (df['time'] <= datetime.time(9, 30))
+    mask_0845 = (df['time'] >= datetime.time(8,45)) & (df['time'] < datetime.time(9, 15))
+    mask = mask_0845
     df_morning = df[mask].copy()
     
     # 計算每日 OR

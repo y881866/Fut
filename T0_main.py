@@ -60,6 +60,7 @@ def _create_gui(t0, logger):                    # 建立 GUI（主程式專責�
     msg0 = f'✅ T0 主線程啟動...|API 預計連線時刻：{t0.tm_0835}'
     utils.output_msg_log(msg0, logger)
     utils.global_state.update_specific_field("T0_mg1", msg0)
+    gui.set_market_open_time(t0.tm_0845)
     return gui
 # ----------------------------------------------------------------------------------------
 class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
@@ -80,6 +81,9 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
             t0 = self.global_params.t0
             # 2. 等待開盤時間
             self._wait_for_market_open(t0)
+            if utils.global_state.flg_close:
+                self.logger.info("🛑 收到關閉訊號，跳過API初始化")
+                return
             # 3. API初始化（委託給 APIInitializer）
             self.api_initializer = utils.APIInitializer(self.global_params, self.logger)
             self.spfapi = self.api_initializer.initialize()
@@ -138,7 +142,7 @@ def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程
     # 6. GUI 關閉後，優雅關閉系統
     logger.info("📌 GUI 已關閉，等待線程結束...")
     utils.global_state.flg_close = True
-    business_thread.join(timeout=90)
+    business_thread.join(timeout=35)
     if business_thread.is_alive():
         logger.warning("⚠️ 業務線程未正常結束")
         # 可以選擇強制結束或其他處理    

@@ -93,7 +93,6 @@ class BacktestORBStrategy(ORBStrategy):
         
         self.or_calculated = True
 
-
 # ============================================================
 # 回測配置管理
 # ============================================================
@@ -118,7 +117,6 @@ class BacktestConfig:
         self.slippage = self.config['costs']['slippage']
         self.multiplier = self.config['contract']['multiplier']
 
-
 # ============================================================
 # 數據載入器 - 直接使用你的 load_data_from_db
 # ============================================================
@@ -127,7 +125,7 @@ class DataLoader:
         self.config = config
         
     def load_data(self) -> pd.DataFrame:
-        print(f"📥 載入數據: {self.config.start_date} ~ {self.config.end_date}")
+        #print(f"📥 載入數據: {self.config.start_date} ~ {self.config.end_date}")
         
         # 直接使用你原有的函數
         df = utils.load_data_from_db(self.config.start_date, self.config.end_date)
@@ -136,9 +134,8 @@ class DataLoader:
         df['date'] = df['dt0'].dt.date
         df['time'] = df['dt0'].dt.time
         
-        print(f"✅ 載入 {len(df)} 筆數據, {df['date'].nunique()} 個交易日")
+        #print(f"✅ 載入 {len(df)} 筆數據, {df['date'].nunique()} 個交易日")
         return df
-
 
 # ============================================================
 # 回測引擎 - 使用回測專用策略
@@ -168,7 +165,7 @@ class BacktestEngine:
         self.current_trade = None
         
     def run(self) -> pd.DataFrame:
-        print(f"\n🚀 開始回測...")
+        #print(f"\n🚀 開始回測...")
         
         current_date = None
         trade_records = []
@@ -279,7 +276,6 @@ class BacktestEngine:
         
         self.current_trade = trade
         print(f"    📍 收盤結算 @ {trade['exit_price']} | 損益:{trade['pnl_points']:+.1f}點")
-
 
 # ============================================================
 # 績效分析
@@ -397,9 +393,7 @@ class PerformanceAnalyzer:
         plt.show()
 
 
-# ============================================================
 # 報表儲存函數
-# ============================================================
 def save_report(metrics: dict, config: BacktestConfig, output_prefix: str):
     """儲存績效報表到文字檔"""
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -430,7 +424,71 @@ def save_report(metrics: dict, config: BacktestConfig, output_prefix: str):
     
     print(f"💾 績效報表已儲存: {report_file}")
     return report_file
-
+# 記憶體回測函數 (供其他程式直接呼叫)
+def run_backtest_from_dict(config_dict, start_date=None, end_date=None):
+    """
+    直接從字典執行回測，不透過檔案
+    
+    Args:
+        config_dict: 策略參數字典
+        start_date: 開始日期 (可覆蓋 config 中的設定)
+        end_date: 結束日期 (可覆蓋 config 中的設定)
+    
+    Returns:
+        dict: 包含交易紀錄和績效指標的字典
+    """
+    try:
+        # 建立配置物件（但從 dict 讀取）
+        class DictBacktestConfig:
+            def __init__(self, config_dict):
+                self.config = config_dict
+                self.db_path = config_dict['data']['db_path']
+                self.table_name = config_dict['data']['table_name']
+                self.start_date = config_dict['data']['start_date']
+                self.end_date = config_dict['data']['end_date']
+                self.strategy_params = config_dict['strategy']
+                self.commission = config_dict['costs']['commission']
+                self.tax_rate = config_dict['costs']['tax_rate']
+                self.slippage = config_dict['costs']['slippage']
+                self.multiplier = config_dict['contract']['multiplier']
+                self.config_path = 'memory'  # 標記來源
+        
+        # 建立配置
+        config = DictBacktestConfig(config_dict)
+        
+        # 覆蓋日期（如果有指定）
+        if start_date:
+            config.start_date = start_date
+        if end_date:
+            config.end_date = end_date
+        
+        # 載入數據
+        loader = DataLoader(config)
+        data = loader.load_data()
+        
+        # 執行回測
+        engine = BacktestEngine(config, data)
+        trades = engine.run()
+        
+        # 分析績效
+        analyzer = PerformanceAnalyzer(trades, config)
+        metrics = analyzer.calculate_metrics()
+        
+        # 回傳結果
+        return {
+            'trades': trades,
+            'metrics': metrics,
+            'success': True
+        }
+        
+    except Exception as e:
+        print(f"❌ 回測錯誤: {e}")
+        return {
+            'trades': pd.DataFrame(),
+            'metrics': {},
+            'success': False,
+            'error': str(e)
+        }
 
 # ============================================================
 # 主程式

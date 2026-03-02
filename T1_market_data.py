@@ -179,8 +179,8 @@ class T1MarketData:                                             # T1 行情資�
             df['MACD'] = np.nan
         return df
     def _update_gui_enhanced_klines(self):                      # 更新 GUI 使用的增強版K線資料（含技術指標）
-        if len(self.enhanced_klines_buffer) < 5:  # 至少要能算 MA5
-            return
+        # if len(self.enhanced_klines_buffer) < 5: return  # 至少要能算 MA5
+        if len(self.enhanced_klines_buffer) == 0:  return
         # 轉為 DataFrame
         df = pd.DataFrame(self.enhanced_klines_buffer)
         df = df.set_index('Time')

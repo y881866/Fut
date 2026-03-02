@@ -32,7 +32,7 @@ class T4Engine:                 # T4 策略執行引擎
         self.strategy = self._load_strategy(strategy_class, config_path)
         # 策略狀態
         self.last_open_action = None
-        self.last_heartbeat = time.time()
+        #self.last_heartbeat = time.time()
         # ===== 目標2：AI 接口預留 =====
         self.ai_module = None
         self.news_analyzer = None
@@ -278,7 +278,7 @@ class T4Engine:                 # T4 策略執行引擎
                 break
             # 心跳
             if time.time() - self.last_heartbeat >= Const.HEARTBEAT_INTERVAL:
-                msg0 = f"💓 T4運行中({utils.get_tstr(global_params)})...|策略:{strategy_name} OR:{or_start}~{or_end}"
+                msg0 = f"💓 T4運行中({utils.get_tstr(self.global_params)})...|策略:{strategy_name} OR:{or_start}~{or_end}"
                 self.logger.info(msg0)
                 utils.global_state.update_specific_field("T4_mg1", msg0)
                 self.last_heartbeat = time.time()

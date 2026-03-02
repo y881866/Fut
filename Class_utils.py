@@ -511,13 +511,13 @@ class APIInitializer:                                   # API初始化專責類�
             import Class_SPFAPI
             self.spfapi = Class_SPFAPI.SPFAPI(self.global_params)
             global_state.spfapi = self.spfapi
-            self._log("✅ API 實例化成功", "T0_mg2")
+            self._log("✅ API 實例化成功", "T0_mg1")
             # 2. 執行初始化步驟
             for method_name, desc in self._init_steps:
-                self._log(f"⏰ {desc}...", "T0_mg2")
+                self._log(f"⏰ {desc}...", "T0_mg1")
                 method = getattr(self.spfapi, method_name)
                 result = method()
-                self._log(result, "T0_mg2")
+                self._log(result, "T0_mg1")
             return self.spfapi
         except Exception as e:
             self._log(f"❌ API初始化失敗: {e}", "T0_mg1", {"color": "red"})
