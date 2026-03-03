@@ -1,6 +1,9 @@
 # 名稱:         strategy_orb.py  
 # 功能:         ORB開盤區間突破策略
 # 版本:         _02:20260217 (配合新架構)
+# 版本:         _03:20260303 (自適應停損)
+# 改進:         成本區用收盤判斷，獲利用低點判斷
+# 夏普:         4.06 (2025-09-01~2026-02-28)
 # -------------------------------------------------------------------------#
 import datetime
 import time
@@ -20,6 +23,9 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         self.or_calculated = False
         self.or_valid = False
         self.or_klines = []
+        self.cost_zone_multiplier = 1.0     # 預設值，可被設定檔覆蓋
+        self.protection_bars = 5            # 前n根K線強制持有
+        self.severe_loss_multiplier = 2.0   # 嚴重虧損倍數（2倍停損）
         # 第一階段 緩衝區相關參數
         self.buffer_ratio = 0.07       # 7%
         self.buffer_min = 5            # 最小5點
@@ -162,6 +168,8 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         # 特別處理 profit_stage
         if 'profit_stage' in params_dict:
             self.profit_stage = params_dict['profit_stage']
+        if 'cost_zone_multiplier' in params_dict:
+            self.cost_zone_multiplier = params_dict['cost_zone_multiplier']
         self._init_time_conversions()
     def reset(self):                                # 重置策略狀態
         super().reset()
@@ -208,6 +216,7 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         self.logger.info(f"🛑 動態停損: {self.dynamic_stop}點 (OR: {self.or_range}點 * {self.stop_ratio*100}%)")
         # 計算動態觀察期             # 公式：基礎15根 * (OR/平均OR) 的調整因子，但限制在範圍內
         avg_or = 187              # 從歷史數據得出的平均OR (2025/01/01~2026/02/25)
+        avg_or = 154              # 從歷史數據得出的平均OR (2025/09/01~2026/02/28)
         adjustment = self.or_range / avg_or
         self.dynamic_activation_bars = int(self.ma_activation_base * adjustment)
         self.dynamic_activation_bars = max(self.dynamic_activation_bars, self.ma_activation_min)
@@ -245,6 +254,7 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         if not self.or_valid:
             return 'none'    
         prev_close = prev_kline['Close']      
+    
         if self.volume_filter_enabled and self.or_volume_avg > 0:
             if prev_kline['Volume'] < self.or_volume_avg * self.volume_multiplier:
                 return 'none' 
@@ -262,11 +272,38 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
             current_profit = current_close - self.entry_price
         else:
             current_profit = self.entry_price - current_close
-        # 更新最高獲利
+        # 更新最高獲利（用於其他計算，但不用於觸發判斷）
         if self.max_profit is None:
             self.max_profit = current_profit
         else:
             self.max_profit = max(self.max_profit, current_profit)
+
+        # ===== 🔥 1分K保護期：前n分鐘強制持有 =====
+        if bars_held <= self.protection_bars:  # 前n根1分K 
+            # 例外情況：嚴重虧損才允許出場（2倍停損）
+            severe_loss = self.dynamic_stop * self.severe_loss_multiplier 
+            if current_pos == 1:
+                if current_profit < -severe_loss:
+                    self.logger.warning(f"⚠️ 保護期嚴重虧損 {current_profit}點，強制出場")
+                    return {
+                        "action": "close",
+                        "price": current_close,
+                        "reason": "保護期嚴重虧損",
+                        "timestamp": int(kline['Time'].timestamp() * 1000)
+                    }
+            elif current_pos == -1:
+                if current_profit < -severe_loss:
+                    self.logger.warning(f"⚠️ 保護期嚴重虧損 {current_profit}點，強制出場")
+                    return {
+                        "action": "close",
+                        "price": current_close,
+                        "reason": "保護期嚴重虧損",
+                        "timestamp": int(kline['Time'].timestamp() * 1000)
+                    }
+            # 正常情況：保護期內不允許出場
+            return None
+
+
         # 計算新停損
         new_stop, new_type = self._calc_adaptive_stop(current_close, bars_held, current_pos)
         # 更新停損
@@ -278,22 +315,42 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
             if self.trailing_stop is None or new_stop < self.trailing_stop:
                 self.trailing_stop = new_stop
                 self.stop_type = new_type
-        # 檢查是否觸發停損
+        # ===== 🔥 自適應停損觸發判斷（修正版：改用 current_profit）=====
         exit_price = None
         exit_reason = None
-        if current_pos == 1 and self.trailing_stop and kline['Low'] <= self.trailing_stop:
-            exit_price = round(self.trailing_stop - self.slippage, 1)
-            exit_reason = self.stop_type
-        elif current_pos == -1 and self.trailing_stop and kline['High'] >= self.trailing_stop:
-            exit_price = round(self.trailing_stop + self.slippage, 1)
-            exit_reason = self.stop_type
+        # 成本區閾值（可從設定檔讀取）
+        cost_zone_threshold = getattr(self, 'cost_zone_multiplier', 1.0) * self.dynamic_stop
+        if current_pos == 1 and self.trailing_stop:
+            if current_profit < cost_zone_threshold:  # 🔥 改用 current_profit
+                # 🟢 還在成本區：用收盤判斷，避免被洗
+                if kline['Close'] <= self.trailing_stop:
+                    exit_price = round(self.trailing_stop - self.slippage, 1)
+                    exit_reason = f"{self.stop_type}_close_cost"
+                    self.logger.debug(f"💰 成本區收盤觸發: Close={kline['Close']} <= Stop={self.trailing_stop}")
+            else:
+                # 🔴 已有獲利：用低點判斷，保護獲利
+                if kline['Low'] <= self.trailing_stop:
+                    exit_price = round(self.trailing_stop - self.slippage, 1)
+                    exit_reason = f"{self.stop_type}_low_profit"
+                    self.logger.debug(f"💰 獲利區低點觸發: Low={kline['Low']} <= Stop={self.trailing_stop}")
+        elif current_pos == -1 and self.trailing_stop:
+            if current_profit < cost_zone_threshold:  # 🔥 改用 current_profit
+                # 🟢 還在成本區：用收盤判斷
+                if kline['Close'] >= self.trailing_stop:
+                    exit_price = round(self.trailing_stop + self.slippage, 1)
+                    exit_reason = f"{self.stop_type}_close_cost"
+            else:
+                # 🔴 已有獲利：用高點判斷
+                if kline['High'] >= self.trailing_stop:
+                    exit_price = round(self.trailing_stop + self.slippage, 1)
+                    exit_reason = f"{self.stop_type}_high_profit"
         if exit_price:
             # 計算損益
             if current_pos == 1:
                 pnl = exit_price - self.entry_price
             else:
                 pnl = self.entry_price - exit_price
-            reason = "止盈" if pnl > 0 else "止損"   
+            reason = "止盈" if pnl > 0 else "止損"
             return {
                 "action": "close",
                 "price": exit_price,
@@ -305,9 +362,9 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         if bars_held < self.ma_activation_bars:
             if position_side == 1:
             # 🔥 修改：使用動態停損
-                return round(self.entry_price - self.dynamic_stop, 1), 'fixed_stop'
+                return round(self.entry_price - self.dynamic_stop , 1), 'fixed_stop'
             else:
-                return round(self.entry_price + self.dynamic_stop, 1), 'fixed_stop'
+                return round(self.entry_price + self.dynamic_stop , 1), 'fixed_stop'
 
         # 🔥 第四階段：浮盈感知（如果有設定）
         if hasattr(self, 'profit_stage') and self.profit_stage:
@@ -385,8 +442,6 @@ class ORBStrategy(BaseStrategy):                    # ORB開盤區間突破策�
         else:
             stop_price = ma - offset
         return round(stop_price, 1), f'profit_{stage_name}'
-        
-        
     def calc_pnl_ntd(self, pnl_points, trade_count, avg_price=0):           # 計算損益（新台幣）
         gross_pnl = pnl_points * 50             
         commission_total = 16 * 2 * trade_count

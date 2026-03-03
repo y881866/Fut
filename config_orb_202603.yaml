@@ -1,0 +1,83 @@
+# config_orb_202603.yaml
+# 小台指 Opening Range Breakout 策略配置 -(09:00:00~09:29.59) 30分鐘最佳參數 (夏普 3.92)
+# 使用數據起訖日期   (2025-09-01)~(2026-02-26)
+
+# ========== 數據設定 ==========
+data:
+  db_path: /home/yar/Python/Fut/data/fut01.db
+  table_name: MXF01K
+  start_date: '2025-07-01'
+  end_date: '2025-12-31'
+# ========== 策略載入 ==========
+strategy_loader:
+  name: ORBStrategy
+  module: strategies.strategy_orb
+  class: ORBStrategy
+# ========== 策略參數 ==========
+strategy:
+  or_start: 09:00
+  or_end: 09:30
+  or_period: 30
+  or_min_range: 89
+  or_max_range: 234
+  buffer_ratio: 0.065
+  buffer_min: 5
+  buffer_max: 30
+  trade_start: 09:31
+  trade_end: '12:00'
+  force_exit: '13:00'
+  stop_ratio: 0.27
+  stop_min: 30
+  stop_max: 80
+  ma_activation_base: 10
+  ma_activation_min: 5
+  ma_activation_max: 15
+  profit_stage:
+    stage1_threshold_mult: -1.0
+    stage2_threshold_mult: 0.8
+    stage3_threshold_mult: 1.5
+    ma_base_divisor: 12
+    ma_min: 5
+    ma_max: 15
+    stage1_offset_mult: -0.1
+    stage2_offset_mult: -0.45
+    stage3_offset_mult: -0.6
+    stage4_offset_mult: -1.25
+  volume_filter_enabled: false
+  volume_ma_period: 60
+  volume_breakout_ratio: 1.1
+  or_avg_volume_min: 300
+  volatility_filter_enabled: true
+  atr_period: 14
+  atr_min: 4
+  atr_max: 16
+  or_range_atr_min: 1.0
+  or_range_atr_max: 15.0
+  max_trades_per_day: 2
+  month_info:
+    target_month: '202603'
+    season_mode: conservative
+    season_weight: 0.8
+    or_adjustment: P12-P88
+  cost_zone_multiplier: 1.0  # 成本區倍數 (1.0 = 一個dynamic_stop)
+# ========== 交易成本 ==========    
+costs:
+  commission: 16
+  tax_rate: 2.0e-05
+  slippage: 1
+# ========== 合約規格 ==========
+contract:
+  name: MXF
+  multiplier: 50
+  margin: 44500
+  tick_size: 1
+# ========== 回測設定 ==========
+backtest:
+  initial_cash: 1000000
+# ========== 輸出設定 ==========
+output:
+  base_dir: ./output
+  log_to_file: true
+  log_to_console: false
+  log_level: INFO
+  trades_csv: trades_{date}.csv

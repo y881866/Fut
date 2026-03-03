@@ -6,7 +6,7 @@ data:
   db_path: '/home/yar/Python/Fut/data/fut01.db'
   table_name: 'MXF01K'
   start_date: '2026-03-01'
-  end_date: '2026-03-31'
+  end_date:   '2026-03-31'
 
 # ========== 策略載入 ==========
 strategy_loader:

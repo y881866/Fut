@@ -1,8 +1,11 @@
+# ORB Strategy Backtrader Configuration
+# 小台指 Opening Range Breakout 策略配置 -(09:00:00~09:29.59) 30分鐘最佳參數 (夏普 3.92)
+# 使用數據起訖日期   (2025-09-01)~(2026-02-26)
 data:
   db_path: /home/yar/Python/Fut/data/fut01.db
   table_name: MXF01K
-  start_date: '2023-01-01'
-  end_date: '2024-01-01'
+  start_date: '2025-07-01'
+  end_date: '2025-12-31'
 strategy_loader:
   name: ORBStrategy
   module: strategies.strategy_orb
@@ -11,8 +14,8 @@ strategy:
   or_start: 09:00
   or_end: 09:30
   or_period: 30
-  or_min_range: 87
-  or_max_range: 231
+  or_min_range: 89
+  or_max_range: 234
   buffer_ratio: 0.065
   buffer_min: 5
   buffer_max: 30
@@ -35,7 +38,7 @@ strategy:
     stage1_offset_mult: -0.1
     stage2_offset_mult: -0.45
     stage3_offset_mult: -0.6
-    stage4_offset_mult: -1.35
+    stage4_offset_mult: -1.25
   volume_filter_enabled: false
   volume_ma_period: 60
   volume_breakout_ratio: 1.1

@@ -94,7 +94,7 @@ def T2_execute_signal(spfapi, global_params):   # 2: 收信號 → 執行下單�
                 return False
     def process_signal(signal,mmm):                 # 處理信號
         action = signal.get("action")
-        price  = signal.get("price", 0)
+        price  = int(signal.get("price", 0))
         reason = signal.get("reason", "")
         if not action or price <= 0:    raise utils.SignalError(f"信號格式錯誤: {signal}")
         # 檢查緊急標記

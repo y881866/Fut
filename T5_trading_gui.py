@@ -417,7 +417,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
                 self.field_displays["T0_mg2"].SetValue("⏰ 開盤時間到")
             # 可選擇停止定時器節省資源
             self.countdown_timer.Stop()
-    def update_kline_chart(self, event=None):                       # 更新 K 線圖 - 使用增強版資料
+    def update_kline_chart(self, event=None):                       # 更新 K 線圖 - 使用增強版資料 + 疊加未完成K線
         try:
             # 1. 優先使用增強版K線
             klines = None
@@ -429,10 +429,46 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             self.kline_count_label.SetLabel(f"K線: {current_count}/{self.FIXED_KLINE_COUNT}")
             # 更新持倉狀態
             self.current_position = utils.global_state.g_position
-            # 只有當K線數量變化時才重繪
+            # 只有當K線數量變化時才重繪完整圖表
             if current_count > 0 and (self.last_kline_count == 0 or current_count != self.last_kline_count):
                 self.last_kline_count = current_count
                 self.draw_kline_chart(klines)
+            # ===== 畫未完成K線（疊加） =====
+            if hasattr(utils.global_state, 'current_kline') and len(self.figure.axes) >= 3:
+                current = utils.global_state.current_kline
+                ax = self.figure.axes[2]  # K線圖是第三個 axes
+                if current is not None:
+                    # 清除舊的未完成K線（用 _is_live 標記）
+                    for artist in list(ax.patches) + list(ax.lines):
+                        if hasattr(artist, '_is_live') and artist._is_live:
+                            artist.remove()
+                    # 位置在完整K線後面
+                    idx = current_count
+                    # 決定顏色
+                    is_up = current['Close'] >= current['Open']
+                    color = self.COLOR_UP if is_up else self.COLOR_DOWN
+                    # 畫影線
+                    line = ax.plot([idx, idx], [current['Low'], current['High']], 
+                                color=color, linewidth=1)[0]
+                    line._is_live = True
+                    # 畫實體
+                    if is_up:
+                        bottom, height = current['Open'], current['Close'] - current['Open']
+                    else:
+                        bottom, height = current['Close'], current['Open'] - current['Close']
+                    
+                    bar = ax.bar([idx], [height], bottom=[bottom], width=0.6,
+                            color=color, edgecolor=color)[0]
+                    bar._is_live = True
+                    
+                    self.canvas.draw_idle()
+                else:
+                    # current_kline 是 None，清除舊的未完成K線
+                    for artist in list(ax.patches) + list(ax.lines):
+                        if hasattr(artist, '_is_live') and artist._is_live:
+                            artist.remove()
+                    self.canvas.draw_idle()
+            # ===== 未完成K線畫完了 =====
         except Exception as e:
             self.logger.warning(f"K線圖更新失敗: {e}")
             import traceback
@@ -543,13 +579,13 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         #   面板高度分配（從下到上）：
         #   - MACD:      0.20~0.34 (高度 0.14)
         #   - 成交量:     0.35~0.49 (高度 0.14)
-        #   - K線:        0.50~0.94 (高度 0.44)
-        #   - 頂部留白:    0.95~1.00 (高度 0.05) 給標題
+        #   - K線:       0.50~0.78 (高度 0.28)
+        #   - 頂部留白:   0.79~1.00 (高度 0.21) 給標題
         # Returns:      tuple: (ax_macd, ax_vol, ax_kline) 三個子圖物件
         # 建立三個子圖
-        ax_macd = self.figure.add_axes([0.04, 0.20, 0.92, 0.14])  # MACD
-        ax_vol = self.figure.add_axes([0.04, 0.35, 0.92, 0.14])   # 成交量
-        ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.44]) # K線       
+        ax_macd  = self.figure.add_axes([0.04, 0.20, 0.92, 0.14])   # MACD
+        ax_vol   = self.figure.add_axes([0.04, 0.35, 0.92, 0.14])   # 成交量
+        ax_kline = self.figure.add_axes([0.04, 0.50, 0.92, 0.28])   # K線       
         # 設定所有圖表共同屬性
         for ax in [ax_kline, ax_vol, ax_macd]:
             ax.set_facecolor(self.COLOR_BG)              # 背景色
@@ -640,7 +676,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
                 price_min = min(price_min, min(reference_prices))
                 price_max = max(price_max, max(reference_prices))
             # 預留空間（可以稍微加大，讓參考線不要貼邊）
-            price_margin = (price_max - price_min) * 0.08  # 8% 空間
+            price_margin = (price_max - price_min) * 0.12  #12% 空間
             ax_kline.set_ylim(price_min - price_margin, price_max + price_margin)
             # 成交量 Y 軸範圍
             ax_vol.set_ylim(0, df['Volume'].max() * 1.1)
@@ -734,9 +770,7 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
     def draw_kline_chart(self, klines):                             # 繪製完整 K 線圖（K線 + 成交量 + MACD）
         # 1. 準備資料
         df = self._prepare_data(klines)
-        if df is None or len(df) < 1:
-            
-            return
+        if df is None or len(df) < 1:    return
         try:
             self.df = df  # 保存 DataFrame 供 trade marker 使用
             # 2. 清除舊圖並創建子圖
@@ -755,10 +789,8 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
             import traceback
             traceback.print_exc()
     def plot_candlestick_optimized(self, ax, df):                   # 優化版 K 線繪圖 - 使用集合繪圖減少迴圈
-        # Args:   ax: matplotlib 子圖物件
-        #         df: DataFrame 包含 Open, High, Low, Close
         n = len(df)
-        if n == 0:    return
+        if n == 0:      return
         # 獲取資料陣列
         opens = df['Open'].values
         highs = df['High'].values
@@ -767,41 +799,37 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         # 區分上漲和下跌
         up_mask = closes >= opens
         down_mask = ~up_mask
-        # 1. 繪製影線（所有K線一起畫，但顏色要分開）
-        # 上漲影線
-        if up_mask.any():
-            up_indices = [i for i in range(n) if up_mask[i]]
-            for i in up_indices:
-                ax.plot([i, i], [lows[i], highs[i]], 
-                        color=self.COLOR_UP, linewidth=0.8)
-        # 下跌影線
-        if down_mask.any():
-            down_indices = [i for i in range(n) if down_mask[i]]
-            for i in down_indices:
-                ax.plot([i, i], [lows[i], highs[i]], 
-                        color=self.COLOR_DOWN, linewidth=0.8)
-        # 2. 繪製上漲K線實體（一次畫全部）
+        # 1. 先畫影線（所有K線一起畫）
+        # 影線是從最低到最高，這部分是正確的，保持不變
+        for i in range(n):
+            color = self.COLOR_UP if up_mask[i] else self.COLOR_DOWN
+            ax.plot([i, i], [lows[i], highs[i]], 
+                    color=color, linewidth=0.8, alpha=0.7)
+        # 2. 畫上漲K線實體（從開盤價到收盤價）
         if up_mask.any():
             up_x = [i for i in range(n) if up_mask[i]]
-            up_bottom = [lows[i] for i in up_x]  # 上漲時實體從低點開始
-            up_height = [closes[i] - opens[i] for i in up_x]
+            up_bottom = [opens[i] for i in up_x]           # ✅ 從開盤價開始
+            up_height = [closes[i] - opens[i] for i in up_x]  # 正數
             ax.bar(up_x, up_height, bottom=up_bottom, 
-                width=0.6, color=self.COLOR_UP, edgecolor=self.COLOR_UP, align='edge')
-        # 3. 繪製下跌K線實體（一次畫全部）
+                width=0.6, color=self.COLOR_UP, 
+                edgecolor=self.COLOR_UP, align='edge', alpha=0.9)
+        # 3. 畫下跌K線實體（從收盤價到開盤價）- ✅ 修正版
         if down_mask.any():
             down_x = [i for i in range(n) if down_mask[i]]
-            down_bottom = [highs[i] for i in down_x]  # 下跌時實體從高點開始
-            down_height = [opens[i] - closes[i] for i in down_x]  # 高度為正
+            down_bottom = [closes[i] for i in down_x]      # ✅ 從收盤價開始（不是高點！）
+            down_height = [opens[i] - closes[i] for i in down_x]  # 正數
             ax.bar(down_x, down_height, bottom=down_bottom, 
-                width=0.6, color=self.COLOR_DOWN, edgecolor=self.COLOR_DOWN, align='edge')
+                width=0.6, color=self.COLOR_DOWN, 
+                edgecolor=self.COLOR_DOWN, align='edge', alpha=0.9)
         # 4. 處理實體為0的情況（十字線）
         zero_body_mask = (closes == opens)
         if zero_body_mask.any():
             zero_x = [i for i in range(n) if zero_body_mask[i]]
             for i in zero_x:
-                color = self.COLOR_UP if i in up_indices else self.COLOR_DOWN
+                color = self.COLOR_UP if i in up_x else self.COLOR_DOWN
+                # 畫一條水平線表示十字線
                 ax.plot([i-0.3, i+0.3], [closes[i], closes[i]], 
-                        color=color, linewidth=1)
+                        color=color, linewidth=1.5)
         self.logger.debug(f"plot_candlestick_optimized: 繪製 {n} 根K線完成")
     def _plot_all_components(self, ax_kline, ax_vol, ax_macd, df):  # 繪製所有圖表元件（使用優化版K線繪圖）
         x = range(len(df))
@@ -824,7 +852,6 @@ class TradingGUI(wx.Frame):     # 交易系統監控中心GUI - 左右面板布�
         # 5. 繪製 MACD
         self.plot_macd(ax_macd, df)
         self.logger.debug(f"_plot_all_components: 繪製完成，共 {len(df)} 筆K線")
-
     # 外部調用接口 -------------------------------------------------- #
     def set_or_range(self, or_high, or_low):                        # 設定OR區間  (供 T4 調用)
         self.or_range = (or_high, or_low)

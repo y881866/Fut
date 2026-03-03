@@ -538,7 +538,7 @@ def main():
         
         # 6. 儲存績效報表
         report_prefix = 'report' if args.output == 'trades.csv' else args.output.replace('.csv', '')
-        #save_report(metrics, config, report_prefix)
+        save_report(metrics, config, report_prefix)
         
         # 7. 繪製圖表
         if args.plot:

@@ -49,7 +49,8 @@ class T4Engine:                 # T4 策略執行引擎
             return strategy_class(self.context)
         # 情況2：從設定檔載入（預設行為）
         if config_path is None:
-            config_path = os.path.join(os.path.dirname(__file__), 'strategies', 'config_orb.yaml')
+            config_path = self.global_params.yaml
+            #config_path = os.path.join(os.path.dirname(__file__), 'strategies', 'config_orb.yaml')
         self.logger.info(f"📥 從設定檔載入策略: {config_path}")
         return self._load_strategy_from_config(config_path)
     def _load_strategy_from_config(self, config_path):                                  # 從 YAML 設定檔載入策略（原 load_strategy_from_config 函數搬過來）"""
@@ -254,7 +255,8 @@ class T4Engine:                 # T4 策略執行引擎
         strategy_name = getattr(self.strategy, 'name', 'Unknown')
         or_start = getattr(self.strategy, 'or_start', 'N/A')
         or_end = getattr(self.strategy, 'or_end', 'N/A')
-        utils.global_state.update_specific_field("T4_mg1", f"✅ T4啟動中...|策略:{strategy_name} OR:{or_start}~{or_end}" )
+        self.global_params.yaml
+        utils.global_state.update_specific_field("T4_mg1", f"✅ T4啟動中... | 策略:{self.global_params.yaml} " )
         msg0=''
         self.last_open_action = None
         self.last_heartbeat = time.time()
@@ -278,7 +280,7 @@ class T4Engine:                 # T4 策略執行引擎
                 break
             # 心跳
             if time.time() - self.last_heartbeat >= Const.HEARTBEAT_INTERVAL:
-                msg0 = f"💓 T4運行中({utils.get_tstr(self.global_params)})...|策略:{strategy_name} OR:{or_start}~{or_end}"
+                msg0 = f"💓 T4運行中({utils.get_tstr(self.global_params)})... | 策略:{self.global_params.yaml} "
                 self.logger.info(msg0)
                 utils.global_state.update_specific_field("T4_mg1", msg0)
                 self.last_heartbeat = time.time()

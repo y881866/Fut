@@ -111,7 +111,7 @@ class T1MarketData:                                             # T1 行情資�
             return next(self.hist_gen)
         elif self.params.simu:                  # 模擬模式
             tick = next(self.tick_gen)
-            time.sleep(0.05)  
+            time.sleep(0.05) 
             return tick
         else:                                   # 即時行情模式
             return self.spfapi.t_que.get(block=True, timeout=0.1)
@@ -242,6 +242,7 @@ class T1MarketData:                                             # T1 行情資�
             # 輸出當前分鐘的K線
             new_close = self._flush_kline(self.current_minute_end, self.tick_buffer, new_close )
             self.tick_buffer.clear()
+            utils.global_state.current_kline = None
             # 移動到下一分鐘
             self.current_minute_end += datetime.timedelta(minutes=1)
             if utils.global_state.flg_close:
@@ -358,6 +359,33 @@ class T1MarketData:                                             # T1 行情資�
         # 時間重複檢查
         if dt0 < last_processed_time:    return
         last_processed_time = dt0
+        # ===== 加這裡 =====
+        # 計算當前分鐘的未完成K線
+        if len(self.tick_buffer) == 0:
+            # 這是分鐘的第一個tick
+            current_kline = {
+                'Time': self.current_minute_end - datetime.timedelta(minutes=1),
+                'Open': pri0,
+                'High': pri0,
+                'Low': pri0,
+                'Close': pri0,
+                'Volume': qty0
+            }
+        else:
+            # 更新現有的
+            all_prices = [t[1] for t in self.tick_buffer] + [pri0]
+            current_kline = {
+                'Time': self.current_minute_end - datetime.timedelta(minutes=1),
+                'Open': self.tick_buffer[0][1],
+                'High': max(all_prices),
+                'Low': min(all_prices),
+                'Close': pri0,
+                'Volume': self.qty_minute + qty0
+            }
+        # 丟到 global_state
+        utils.global_state.current_kline = current_kline
+        # ===== 加完了 =====
+
         # 更新統計
         self.tick_count += 1
         self.qty_minute += qty0

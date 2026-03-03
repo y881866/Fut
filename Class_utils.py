@@ -102,6 +102,7 @@ class GlobalParams:                                     # 全局统一参数类�
     def __init__(self):
         self.simu_date = None
         self.simu = False
+        self.yaml = None
         self.t0 = None             # 先設 None，稍後建立
         self.t1 = self.T1Params()  # T1：K线生成阶段参数      
         self.t2 = self.T2Params()  # T2：信号执行阶段参数
@@ -227,6 +228,7 @@ class GlobalState:                                      # 全局状态管理类�
         # GUI K線歷史存儲 
         self._gui_kline = []                            # 存儲所有日盤K線（300根）
         self._gui_kline_lock = threading.RLock()        # K線數據鎖（使用RLock更安全）
+        self.current_kline = None                       # 新增：當前正在形成的K線（給GUI用）
         # 交易控制
         self._trading_allowed = True                    # 全域是否允許交易
         self._trading_lock = threading.Lock()

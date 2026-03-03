@@ -36,9 +36,10 @@ def setup_logging():                            # 設定日誌系統，回傳 T0
     logger = logging.getLogger('T0_main')
     utils.output_msg_log(f"✅ 日誌配置完成, 檔案路徑:{log_filename}", logger, logging.INFO)
     return logger
-def _init_global_params(simu, d_str,logger):    # 初始化全局參數（主程式專責）
+def _init_global_params(simu, d_str, yaml, logger):    # 初始化全局參數（主程式專責）
     global_params = utils.GlobalParams()
     global_params.simu = simu
+    global_params.yaml = yaml
     if simu:
         dt = datetime.datetime.strptime(d_str, '%Y-%m-%d')
         global_params.simu_date = dt
@@ -124,11 +125,12 @@ class BusinessLogicThread(threading.Thread):    # 业务逻辑线程
 # ---------------------------------------------------------------------------------------------------------#
 def main(): # 主程序入口函数 - 管理程序启动、时间调度和线程控制
     # 1. 設定參數
-    d_str = '2026-02-25'
-    simu = True  # 模擬盤
+    d_str = '2026-02-11'
+    simu = True # 模擬盤
+    yaml = 'config_orb_202603.yaml' 
     logger = setup_logging() 
     # 2. 初始化 GlobalParams（主程式唯一負責）
-    global_params = _init_global_params(simu, d_str,logger)
+    global_params = _init_global_params(simu, d_str,yaml, logger)
      # 3. 建立 GUI
     app = wx.App()
     gui = _create_gui(global_params.t0, logger)
